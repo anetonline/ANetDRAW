@@ -13,7 +13,7 @@ Windows, Linux and the Raspberry Pi, with no BBS at all.
 - Source: <https://github.com/anetonline/ANetDRAW>
 - By StingRay of A-Net Online, <https://a-net.online>
 
-Version 0.2.0, beta.
+Version 0.3.0, beta.
 
 ## Features
 
@@ -23,9 +23,15 @@ Version 0.2.0, beta.
   2,000 steps of undo/redo.
 - **Mouse everywhere** in SyncTERM and other modern terminals, plus a
   docked toolbox on wide screens (132x37 and up).
-- **Blocks:** select with the mouse, copy, cut, move, delete, fill,
-  flip, swap colors, replace a color, center, paste with transparency.
-  Insert or delete lines and columns.
+- **Blocks:** select with the mouse or Shift+arrows, ^C / ^X / ^V,
+  move, delete, fill, flip, swap colors, replace a color, center or
+  justify rows, crop, paste with transparency. Insert or delete lines
+  and columns.
+- **Reference image:** load a PNG, JPEG, GIF or BMP behind the canvas and
+  draw over it; move, resize and fade it. Never saved into your art.
+- **Nothing lost:** no idle timeout in local mode; callers get a
+  generous one (`--idle`), and a dropped line or idle exit keeps the
+  unsaved drawing for next time. Revert to the last save any time.
 - **3,716 TheDraw fonts** (a separate download) with a live preview and
   TheDraw's 19 outline styles.
 - **Formats:** ANSI with SAUCE, plain ASCII, BIN, XBin, PNG, and BBS

@@ -107,7 +107,11 @@ FAILS = []
 
 def answer_canvas_choice(d, key=b"a", secs=1.0):
     """On a wide screen a new drawing asks for a canvas size first; pick
-    one (default: A, the classic 80x25). No-op when it isn't showing."""
+    one (default: A, the classic 80x25). No-op when it isn't showing.
+    An offer to bring back an unsaved drawing from an earlier session
+    (v0.3.0: the test hung up on one) is declined first."""
+    if any("wasn't saved. Bring it back" in d.row(y) for y in range(d.screen.lines)):
+        d.send(b"n", secs)
     if any("New drawing: canvas size" in d.row(y) for y in range(d.screen.lines)):
         d.send(key, secs)
         return True

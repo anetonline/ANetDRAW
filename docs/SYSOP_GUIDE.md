@@ -103,6 +103,7 @@ anetdraw -D path/to/door32.sys
 | `--cols N` / `--rows N` | Force the screen size |
 | `--width N` | Start new drawings N columns wide (default 80) |
 | `--wall WxH` | Size of a new shared wall (default `80x25`) |
+| `--idle N` | Let a caller go after N minutes without a key (default 20, `0` = never). They're warned a minute before, and their unsaved drawing is kept for their next visit. Never applies in local mode |
 | `--no-mouse` | Don't turn on terminal mouse reporting |
 | `--console` | Windows `-L`: OpenDoors' console window instead of ANetDRAW's own |
 | `--trace FILE` | Log input, screen updates and ZMODEM steps, with timestamps in milliseconds |
@@ -134,6 +135,8 @@ changing their terminal's size.
 ```
 anetdraw_data/
   users/<number>_<name>/   each caller's drawings and F-key sets
+                           (recover.ans: an unsaved drawing kept after a
+                           dropped line, offered back next visit)
   gallery/                 published pieces (plain .ans files)
   wall/                    the shared wall
 ```
@@ -150,6 +153,10 @@ Back up the whole folder to keep everything.
   fresh wall, delete `wall/` while nobody's on it. `--wall WxH` sets the
   size of the next new wall.
 - **Fonts.** Any `.tdf` file you add to `fonts/` shows up in the browser.
+- **Idle callers.** ANetDRAW ignores the drop file's time-left and
+  OpenDoors' 200-second inactivity timer (drawing takes thinking time);
+  `--idle` sets its own limit instead. Your BBS's own time limits still
+  apply as usual.
 
 ## Transfers
 

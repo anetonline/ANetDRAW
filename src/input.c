@@ -118,55 +118,164 @@ static void requeue_chars(const int *chars, int n, const tODInputEvent *tail) {
     if (tail && translate(tail, &k)) enqueue(k);
 }
 
-/* Called right after a raw ESC. OpenDoors has no entry for SGR mouse
-   reports (CSI < b ; x ; y M/m -- DECSET 1006, confirmed in SyncTERM's
-   cterm.adoc and xterm's ctlseqs), so it hands back ESC, '[' and '<'
-   as separate characters; this reassembles them. Returns 1 with *k
-   filled for a mouse event, 0 if the ESC was just an ESC (anything
-   read ahead is queued). */
-static int try_mouse(AdKey *k) {
-    int got[24], n = 0, c, field = 0;
-    int vals[3] = { 0, 0, 0 };
+/* xterm's modifier parameter (1 + bits: 1 Shift, 2 Alt, 4 Ctrl; Meta,
+   8, counts as Alt) -> AD_MOD_* */
+static int xterm_mods(int param) {
+    int m = param > 1 ? param - 1 : 0, r = 0;
+    if (m & 1) r |= AD_MOD_SHIFT;
+    if (m & (2 | 8)) r |= AD_MOD_ALT;
+    if (m & 4) r |= AD_MOD_CTRL;
+    return r;
+}
+
+/* the key of a VT "CSI n ~" code (also rxvt's "CSI n $ ^ @" forms) */
+static int tilde_key(int n, AdKey *k) {
+    switch (n) {
+        case 1: case 7: k->kind = AD_KEY_HOME; return 1;
+        case 4: case 8: k->kind = AD_KEY_END; return 1;
+        case 2: k->kind = AD_KEY_INSERT; return 1;
+        case 3: k->kind = AD_KEY_BACKSPACE; return 1;   /* Delete: see the header */
+        case 5: k->kind = AD_KEY_PGUP; return 1;
+        case 6: k->kind = AD_KEY_PGDN; return 1;
+        default: break;
+    }
+    {
+        /* F1-F12: 11-15, 17-21, 23-24 */
+        static const int F[12] = { 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24 };
+        int i;
+        for (i = 0; i < 12; i++)
+            if (F[i] == n) { k->kind = AD_KEY_FN; k->fn = i + 1; return 1; }
+    }
+    return 0;
+}
+
+/* the key named by a final byte (CSI or SS3); 0 if none */
+static int final_key(int f, AdKey *k) {
+    switch (f) {
+        case 'A': k->kind = AD_KEY_UP; return 1;
+        case 'B': k->kind = AD_KEY_DOWN; return 1;
+        case 'C': k->kind = AD_KEY_RIGHT; return 1;
+        case 'D': k->kind = AD_KEY_LEFT; return 1;
+        case 'H': k->kind = AD_KEY_HOME; return 1;
+        case 'F': k->kind = AD_KEY_END; return 1;
+        case 'P': case 'Q': case 'R': case 'S': k->kind = AD_KEY_FN; k->fn = f - 'P' + 1; return 1;
+        default: return 0;
+    }
+}
+
+/* Called right after a raw ESC: everything OpenDoors couldn't match
+   (mouse reports, keys with modifiers) arrives here as ESC and plain
+   characters. Reads the rest of an ESC [ or ESC O sequence -- one burst,
+   so each byte follows within MOUSE_BYTE_MS -- and returns 1 with *k
+   filled (kind AD_KEY_NONE for a sequence it doesn't use, which is then
+   dropped). Returns 0 if the ESC was just an ESC: anything read ahead
+   is queued as ordinary keys. */
+static int try_escape(AdKey *k) {
+    int got[20], n = 0, c, field = 0, priv = 0;
+    int vals[4] = { 0, 0, 0, 0 };
     tODInputEvent other;
 
     c = next_char(MOUSE_BYTE_MS, &other);
     if (c == -1) return 0;
     if (c == -2) { requeue_chars(got, 0, &other); return 0; }
     got[n++] = c;
+
+    if (c == 'O') {
+        /* SS3: ESC O x, or ESC O <mod> x */
+        int mod = 0;
+        for (;;) {
+            c = next_char(MOUSE_BYTE_MS, &other);
+            if (c == -1) { requeue_chars(got, n, NULL); return 0; }   /* Esc then 'O' typed */
+            if (c == -2) { requeue_chars(got, n, &other); return 0; }
+            if (c >= '0' && c <= '9' && mod < 100) { mod = mod * 10 + (c - '0'); got[n++] = c; continue; }
+            break;
+        }
+        *k = blank_key();
+        if (c >= 'a' && c <= 'd') {          /* rxvt: Ctrl + arrows */
+            final_key(c - 'a' + 'A', k);
+            k->mods = AD_MOD_CTRL;
+        } else if (!final_key(c, k)) {
+            k->kind = AD_KEY_NONE;           /* keypad keys etc: not used */
+        } else {
+            k->mods = xterm_mods(mod);
+        }
+        return 1;
+    }
     if (c != '[') { requeue_chars(got, n, NULL); return 0; }
 
-    c = next_char(MOUSE_BYTE_MS, &other);
-    if (c == -1) { requeue_chars(got, n, NULL); return 0; }
-    if (c == -2) { requeue_chars(got, n, &other); return 0; }
-    got[n++] = c;
-    if (c != '<') { requeue_chars(got, n, NULL); return 0; }
-
+    /* CSI: parameters, then one final byte */
     for (;;) {
         c = next_char(MOUSE_BYTE_MS, &other);
-        if (c == -1) { requeue_chars(got, n, NULL); return 0; }
+        if (c == -1) {
+            if (n == 1) { requeue_chars(got, n, NULL); return 0; }    /* Esc then '[' typed */
+            *k = blank_key();                /* a sequence cut short: drop it */
+            return 1;
+        }
         if (c == -2) { requeue_chars(got, n, &other); return 0; }
-        if (n >= (int)(sizeof(got) / sizeof(got[0]))) { requeue_chars(got, n, NULL); return 0; }
+        if (n >= (int)(sizeof(got) / sizeof(got[0]))) {
+            /* far too long to be a key: read to its final byte (or 64
+               more bytes) and drop the lot, so none of it is typed */
+            int extra = 0;
+            while (!(c >= 0x40 && c <= 0x7E && c != '[') && extra++ < 64) {
+                c = next_char(MOUSE_BYTE_MS, &other);
+                if (c == -1) break;
+                if (c == -2) { requeue_chars(got, 0, &other); break; }
+            }
+            *k = blank_key();
+            return 1;
+        }
         got[n++] = c;
         if (c >= '0' && c <= '9') {
             if (vals[field] < 100000) vals[field] = vals[field] * 10 + (c - '0');
-        } else if (c == ';' && field < 2) {
-            field++;
-        } else if ((c == 'M' || c == 'm') && field == 2) {
+        } else if (c == ';') {
+            if (field < 3) field++;
+        } else if (c == '<' && n == 2) {
+            priv = '<';                      /* SGR mouse */
+        } else if ((c >= 0x3C && c <= 0x3F) || (c >= 0x20 && c <= 0x2F && c != '$')) {
+            /* other private markers and intermediates: keep reading */
+        } else {
+            break;                           /* the final byte ('$' too: rxvt Shift) */
+        }
+    }
+
+    *k = blank_key();
+    if (priv == '<') {
+        if ((c == 'M' || c == 'm') && field == 2) {
             int b = vals[0];
-            *k = blank_key();
             k->kind = AD_KEY_MOUSE;
-            k->mx = vals[1] - 1;          /* reports are 1-based */
+            k->mx = vals[1] - 1;             /* reports are 1-based */
             k->my = vals[2] - 1;
             k->mrelease = (c == 'm');
             k->mdrag = (b & 32) != 0;
             k->mwheel = (b & 64) ? ((b & 1) ? 1 : -1) : 0;
             k->mbutton = (b & 64) ? -1 : (b & 3);
-            return 1;
-        } else {
-            requeue_chars(got, n, NULL);
-            return 0;
+            if (b & 4) k->mods |= AD_MOD_SHIFT;
+            if (b & 8) k->mods |= AD_MOD_ALT;
+            if (b & 16) k->mods |= AD_MOD_CTRL;
         }
+        return 1;
     }
+    switch (c) {
+        case '~':
+            if (tilde_key(vals[0], k)) k->mods = xterm_mods(vals[1]);
+            break;
+        case '$': case '^': case '@':        /* rxvt: Shift, Ctrl, Ctrl+Shift */
+            if (tilde_key(vals[0], k))
+                k->mods = c == '$' ? AD_MOD_SHIFT : c == '^' ? AD_MOD_CTRL : (AD_MOD_CTRL | AD_MOD_SHIFT);
+            break;
+        case 'Z':                            /* Shift+Tab */
+            k->kind = AD_KEY_TAB;
+            k->mods = AD_MOD_SHIFT;
+            break;
+        case 'a': case 'b': case 'c': case 'd':   /* rxvt: Shift + arrows */
+            final_key(c - 'a' + 'A', k);
+            k->mods = AD_MOD_SHIFT;
+            break;
+        default:
+            if (final_key(c, k)) k->mods = xterm_mods(field >= 1 ? vals[1] : 0);
+            break;                           /* anything else: dropped */
+    }
+    return 1;
 }
 
 void ad_input_flush(void) {
@@ -240,9 +349,16 @@ AdKey ad_input_get_timeout(int local, int ms) {
         }
         if (k.kind == AD_KEY_ESCAPE && ev.EventType == EVENT_CHARACTER) {
             AdKey m;
-            if (try_mouse(&m)) {
-                ad_trace("IN mouse b=%d x=%d y=%d%s%s", m.mbutton, m.mx, m.my,
-                         m.mdrag ? " drag" : "", m.mrelease ? " release" : "");
+            if (try_escape(&m)) {
+                if (m.kind == AD_KEY_NONE) {
+                    ad_trace("IN dropped an escape sequence");
+                    continue;
+                }
+                if (m.kind == AD_KEY_MOUSE)
+                    ad_trace("IN mouse b=%d x=%d y=%d%s%s", m.mbutton, m.mx, m.my,
+                             m.mdrag ? " drag" : "", m.mrelease ? " release" : "");
+                else
+                    ad_trace("IN key kind=%d fn=%d mods=%d", (int)m.kind, m.fn, m.mods);
                 return m;
             }
         }

@@ -47,6 +47,7 @@ typedef struct {
     AdTool tool;
     int opt[AD_TOOL_COUNT];
     int anchored;      /* shape/select anchor set */
+    int sel_return;    /* Shift+arrows switched to Select from this tool (+1); Esc goes back */
     int ax, ay, apy;   /* anchor: cell x/y, pixel y */
     int mirror;        /* AD_MIRROR_* */
     int insert;        /* Draw tool insert mode */
@@ -87,6 +88,30 @@ typedef struct {
     /* clickable sidebar regions, rebuilt every paint */
     struct { short x0, x1, y, action, arg; } hits[128];
     int nhits;
+
+    /* Recovery (editor.c): the unsaved drawing is written to the
+       caller's folder every couple of minutes and when the session ends
+       without a save (hang-up, idle), and offered back next time. */
+    unsigned long edits;        /* changes so far */
+    unsigned long saved_edits;  /* edits when the recovery copy was written */
+    long recover_at;            /* time() of that write */
+    long last_key_at;           /* time() of the caller's last key or click */
+    int idle_warned;
+    unsigned long discarded_at; /* edits+1 when the artist chose not to save (0 = never) */
+
+    /* Reference image (a tracing image): a picture
+       shown faintly behind the empty cells to draw over. Only on this
+       screen -- never saved, never sent to the shared wall. */
+    unsigned char *ref_data;    /* the image file, kept to re-scale it */
+    size_t ref_len;
+    AdCanvas ref;               /* ref_data at ref_cols columns, half-block cells */
+    int ref_ok;                 /* ref holds a rendering */
+    int ref_show;               /* shown (^T R, or Esc R V) */
+    int ref_cols;               /* its width in columns */
+    int ref_x, ref_y;           /* where its top-left sits on the canvas */
+    int ref_style;              /* 0 light (shade), 1 medium (shade), 2 full color */
+    int ref_adjust;             /* arrows move it, +/- size it, until Enter */
+    char ref_name[64];
 
     char message[80];  /* one-shot status message, shown until next key */
 } AdEditor;

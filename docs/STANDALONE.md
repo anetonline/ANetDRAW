@@ -41,6 +41,11 @@ To use SyncTERM as the screen instead (the most authentic look), the
 source tree has `util/syncterm_local.sh`, which runs ANetDRAW inside
 SyncTERM without a BBS.
 
+Local mode works like any desktop drawing program: it never closes on
+its own however long you leave it. If it's ever stopped without saving
+(the terminal closed, the power went), the next start offers the
+unsaved drawing back.
+
 ## Fonts
 
 Unzip `ANetDRAW-fonts.zip` next to the program, so the fonts land in

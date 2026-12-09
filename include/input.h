@@ -16,7 +16,14 @@
  * (CSI ?1002h CSI ?1006h -- SyncTERM, xterm, PuTTY and most modern
  * terminals), clicks and drags arrive as CSI < b ; x ; y M/m. OpenDoors
  * doesn't know that sequence, so input.c reassembles it after an ESC
- * and hands it over as AD_KEY_MOUSE. */
+ * and hands it over as AD_KEY_MOUSE.
+ *
+ * Keys with modifiers: OpenDoors' table has only the plain forms, so
+ * Shift/Ctrl/Alt + arrows (CSI 1;2A ...), Home/End, PgUp/PgDn, Delete
+ * and the F-keys (CSI 3;5~, CSI 1;2P ...), Shift+Tab (CSI Z) and rxvt's
+ * variants come apart into ESC and plain characters. input.c parses
+ * every ESC [ / ESC O sequence itself (at most 16 bytes) and fills in
+ * .mods; one it doesn't know is dropped, never typed onto the canvas. */
 #ifndef ANETDRAW_INPUT_H
 #define ANETDRAW_INPUT_H
 
@@ -38,10 +45,18 @@ typedef enum {
     AD_KEY_CLOSE       /* Windows local window's close button: quit, offering to save */
 } AdKeyKind;
 
+/* AdKey.mods: modifier keys held with an arrow, Home/End, PgUp/PgDn,
+   Insert/Delete, Tab or F-key (xterm "CSI 1;<1+mods>X" encoding, and
+   rxvt's own forms) */
+#define AD_MOD_SHIFT 1
+#define AD_MOD_ALT   2
+#define AD_MOD_CTRL  4
+
 typedef struct {
     AdKeyKind kind;
     char ch;
     int fn;
+    int mods;          /* AD_MOD_* */
     /* AD_KEY_MOUSE: 0-based screen cell, button 0 left / 1 middle /
        2 right / 3 none (motion) / -1 wheel, mwheel -1 up / +1 down */
     int mx, my, mbutton, mdrag, mrelease, mwheel;

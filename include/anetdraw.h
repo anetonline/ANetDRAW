@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define AD_VERSION "0.2.0"
+#define AD_VERSION "0.3.0"
 
 /* Screen size limits. 80 columns minimum: the status bar is laid out
    for it. The maximum covers a maximized local window on a big monitor. */
@@ -47,6 +47,10 @@ typedef struct {
     char gallery_dir[1024]; /* absolute: data_dir/gallery, shared by everyone */
     char fonts_dir[1024];   /* TheDraw fonts (--fonts, default "fonts") */
     int wall_w, wall_h;     /* the shared wall's size for a new wall (--wall WxH, 80x25) */
+    /* A caller who leaves the keyboard this many minutes is let go
+       (--idle N; 0 = never). Their unsaved drawing is kept for their
+       next visit. Local mode never times out. */
+    int idle_minutes;
 } AdDoor;
 
 /* door_init.c */

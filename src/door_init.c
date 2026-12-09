@@ -341,6 +341,14 @@ int ad_door_init(AdDoor *d, int argc, char **argv) {
 
     od_init();
 
+    /* OpenDoors' own inactivity timeout (200 seconds by default) is off:
+       it ended local sessions -- which should behave like any desktop
+       drawing program -- and dropped callers mid-drawing with no chance
+       to save. The editor keeps its own, longer, idle timer for callers
+       instead, and saves their drawing first (--idle, editor.c). */
+    od_control.od_inactivity = 0;
+    od_control.od_disable_inactivity = TRUE;
+
     if (g_fixed_dropfile_path[0] != '\0') {
         remove(g_fixed_dropfile_path);
     }
@@ -364,6 +372,7 @@ int ad_door_init(AdDoor *d, int argc, char **argv) {
     d->canvas_w = AD_CANVAS_W;
     d->wall_w = 80;
     d->wall_h = 25;
+    d->idle_minutes = 20;
     {
         int i, want_cols = 0, want_rows = 0, sysop_level = 0, use_console = 0;
         const char *data_arg = "anetdraw_data";
@@ -378,11 +387,14 @@ int ad_door_init(AdDoor *d, int argc, char **argv) {
             if (i + 1 < argc && strcmp(argv[i], "--sysop-level") == 0) sysop_level = atoi(argv[i + 1]);
             if (i + 1 < argc && strcmp(argv[i], "--data") == 0) data_arg = argv[i + 1];
             if (i + 1 < argc && strcmp(argv[i], "--fonts") == 0) fonts_arg = argv[i + 1];
+            if (i + 1 < argc && strcmp(argv[i], "--idle") == 0) d->idle_minutes = atoi(argv[i + 1]);
             if (i + 1 < argc && strcmp(argv[i], "--wall") == 0 &&
                 sscanf(argv[i + 1], "%dx%d", &d->wall_w, &d->wall_h) != 2)
                 d->wall_w = d->wall_h = 0;
         }
         if (d->canvas_w < 1 || d->canvas_w > AD_CANVAS_MAX_W) d->canvas_w = AD_CANVAS_W;
+        if (d->local || d->idle_minutes < 0) d->idle_minutes = 0;    /* local: never */
+        if (d->idle_minutes > 0 && d->idle_minutes < 2) d->idle_minutes = 2;
         if (d->wall_w < 20 || d->wall_w > AD_CANVAS_MAX_W || d->wall_h < 5 || d->wall_h > 500) {
             d->wall_w = 80;
             d->wall_h = 25;

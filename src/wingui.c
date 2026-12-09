@@ -580,6 +580,8 @@ static void mouse_event_key(int button, int drag, int release, int cx, int cy) {
     k.mrelease = release;
     k.mx = cx;
     k.my = cy;
+    if (GetKeyState(VK_SHIFT) < 0) k.mods |= AD_MOD_SHIFT;
+    if (GetKeyState(VK_CONTROL) < 0) k.mods |= AD_MOD_CTRL;
     push_key(k);
 }
 
@@ -661,7 +663,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             AdKey k = blank();
             unsigned c = (unsigned)wp;
             if (c == 8 || c == 127) k.kind = AD_KEY_BACKSPACE;
-            else if (c == 9) k.kind = AD_KEY_TAB;
+            else if (c == 9) { k.kind = AD_KEY_TAB; if (GetKeyState(VK_SHIFT) < 0) k.mods = AD_MOD_SHIFT; }
             else if (c == 13) k.kind = AD_KEY_ENTER;
             else if (c == 27) k.kind = AD_KEY_ESCAPE;
             else if (c >= 1 && c <= 26) { k.kind = AD_KEY_CTRL; k.ch = (char)('A' + c - 1); }
@@ -707,7 +709,14 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (wp >= VK_F1 && wp <= VK_F12) { k.kind = AD_KEY_FN; k.fn = (int)(wp - VK_F1) + 1; }
                     break;
             }
-            if (k.kind != AD_KEY_NONE) { push_key(k); return 0; }
+            if (k.kind != AD_KEY_NONE) {
+                /* the same modifier flags terminals send (input.h) */
+                if (GetKeyState(VK_SHIFT) < 0) k.mods |= AD_MOD_SHIFT;
+                if (ctrl) k.mods |= AD_MOD_CTRL;
+                if (GetKeyState(VK_MENU) < 0) k.mods |= AD_MOD_ALT;
+                push_key(k);
+                return 0;
+            }
             break;
         }
         case WM_LBUTTONDOWN: on_button(hwnd, 0, 1, lp); return 0;

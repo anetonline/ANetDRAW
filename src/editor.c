@@ -49,6 +49,8 @@ static const int TOOL_OPT_COUNT[AD_TOOL_COUNT] = {
 };
 
 /* The file-name part of a path. */
+static void recover_clear(AdEditor *e);   /* recovery copy: see ok_to_discard() */
+
 static const char *base_name(const char *path) {
     const char *a = strrchr(path, '/'), *b = strrchr(path, '\\');
     const char *p = (b && (!a || b > a)) ? b : a;
@@ -153,6 +155,10 @@ void ad_editor_free(AdEditor *e) {
     e->ov_mask = NULL;
     ad_screen_free(&e->screen);
     ad_canvas_free(&e->canvas);
+    if (e->ref_ok) ad_canvas_free(&e->ref);
+    free(e->ref_data);
+    e->ref_data = NULL;
+    e->ref_ok = 0;
 }
 
 static unsigned char cur_attr(const AdEditor *e) {
@@ -371,6 +377,32 @@ static void select_command(AdEditor *e, char cmd) {
             set_message(e, "Centered each row of the block");
             e->anchored = 1;
             return;
+        case '<':
+        case '>':
+            /* Moebius's Left / Right Justify Line, for every row of the
+               block: its content slides to the block's left or right edge */
+            for (y = y0; y <= y1; y++) {
+                int first = -1, last = -1, dst;
+                AdCell row[AD_CANVAS_MAX_W];
+                for (x = x0; x <= x1; x++) {
+                    AdCell c = ad_canvas_get(&e->canvas, x, y);
+                    row[x - x0] = c;
+                    if (!((c.ch == ' ' || c.ch == 0) && AD_ATTR_BG(c.attr) == 0)) {
+                        if (first < 0) first = x;
+                        last = x;
+                    }
+                }
+                if (first < 0) continue;
+                dst = cmd == '<' ? x0 : x1 - (last - first);
+                for (x = x0; x <= x1; x++) {
+                    int src = x - dst + first;
+                    if (src >= first && src <= last) ad_surf_put(&s, x, y, row[src - x0].ch, row[src - x0].attr);
+                    else ad_surf_put(&s, x, y, ' ', AD_BLANK_ATTR);
+                }
+            }
+            set_message(e, cmd == '<' ? "Each row moved to the block's left edge" : "Each row moved to the block's right edge");
+            e->anchored = 1;
+            return;
         case 'R':
             /* new colors, same drawing -- Colorize for a whole block */
             for (y = y0; y <= y1; y++)
@@ -444,6 +476,7 @@ static void tool_action(AdEditor *e) {
 
 static void set_tool(AdEditor *e, AdTool t) {
     e->tool = t;
+    e->sel_return = 0;
     e->anchored = 0;
     e->pasting = 0;
     clamp_cursor(e);
@@ -499,6 +532,42 @@ static void tool_label(const AdEditor *e, char *buf, size_t n) {
              TOOL_NAMES[e->tool], opt[0] ? " " : "", opt);
 }
 
+/* The reference image's look for one empty cell at canvas (x, y); 0 when
+   it doesn't reach there. */
+static int ref_cell(const AdEditor *e, int x, int y, AdCell *out) {
+    AdCell r;
+    int rx = x - e->ref_x, ry = y - e->ref_y, top, bot, c;
+    if (!e->ref_ok || !e->ref_show || rx < 0 || ry < 0 || rx >= e->ref.w || ry >= e->ref.h) return 0;
+    r = ad_canvas_get(&e->ref, rx, ry);
+    /* ad_image_to_canvas() with iCE: an upper-half block, top pixel in
+       the foreground, bottom in the background */
+    top = AD_ATTR_FG(r.attr);
+    bot = AD_ATTR_BG(r.attr);
+    if (r.ch == 0xDC) { c = top; top = bot; bot = c; }
+    if (e->ref_style == 2) {
+        out->ch = 0xDF;
+        out->attr = AD_ATTR(top, bot);
+        if (top == bot) {
+            out->ch = 0xDB;
+            out->attr = AD_ATTR(top, 0);
+        } else if (bot > 7 && !e->canvas.ice) {   /* no bright background without iCE: flip it */
+            out->ch = 0xDC;
+            out->attr = AD_ATTR(bot, top & 7);
+            if (top > 7) out->attr = AD_ATTR(bot, top - 8);
+        }
+        return 1;
+    }
+    c = top ? top : bot;                  /* one color per cell for the shades */
+    if (!c) return 0;
+    out->ch = e->ref_style == 0 ? 0xB0 : 0xB1;
+    out->attr = AD_ATTR(c, 0);
+    return 1;
+}
+
+static int cell_blank(AdCell c) {
+    return (c.ch == ' ' || c.ch == 0 || c.ch == 0xFF) && AD_ATTR_BG(c.attr) == 0;
+}
+
 static void paint_view(AdEditor *e) {
     int row, col, sx0 = 0, sy0 = 0, sx1 = -1, sy1 = -1;
     AdSurface prev = surface(e, 0);
@@ -527,9 +596,16 @@ static void paint_view(AdEditor *e) {
                 if (x >= sx0 && x <= sx1 && cy >= sy0 && cy <= sy1) {
                     /* marked block: show it inverted */
                     c.attr = AD_ATTR(AD_ATTR_BG(c.attr), AD_ATTR_FG(c.attr) & 7);
+                } else if (cell_blank(c)) {
+                    ref_cell(e, x, cy, &c);      /* the reference image shows through */
                 }
                 ad_screen_put(&e->screen, col, row, c.ch, c.attr);
             } else {
+                AdCell r;
+                if (ref_cell(e, x, cy, &r)) {
+                    ad_screen_put(&e->screen, col, row, r.ch, r.attr);
+                    continue;
+                }
                 /* Past the end of the drawing: a faint dot in column 1
                    so the artist can see where the canvas stops. */
                 ad_screen_put(&e->screen, col, row, x == 0 ? 0xFA : ' ', PAST_END_ATTR);
@@ -795,7 +871,7 @@ static void paint_sidebar(AdEditor *e) {
     if (e->view_h >= 32) {
         static const struct { char cmd; const char *label; int row; } BTN[] = {
             { 'N', "New", 26 }, { 'O', "Open", 26 }, { 'S', "Save", 26 }, { 'A', "Save as", 26 },
-            { 'M', "Image", 26 },
+            { 'M', "Image", 26 }, { 'R', "Ref", 26 },
             { 'B', "Gallery", 27 }, { 'P', "Publish", 27 }, { 'D', "Download", 27 }, { 'U', "Upload", 27 } };
         int bx = x, brow = 26;
         size_t b;
@@ -836,6 +912,7 @@ static int help_screen(AdEditor *e, int local);
 static int color_picker(AdEditor *e, int local);
 static int char_picker(AdEditor *e, int local);
 static void tool_menu(AdEditor *e, int local);
+static void ref_toggle(AdEditor *e);
 static void handle_ctrl(AdEditor *e, char c, int local);
 static void toggle_sidebar(AdEditor *e);
 static void font_tool(AdEditor *e, int local);
@@ -846,8 +923,36 @@ static int menu_command(AdEditor *e, int local, char c);
    M move, P paste, A mark everything. */
 static void replace_color_dialog(AdEditor *e, int local);
 
+static void adopt_canvas(AdEditor *e, AdCanvas *c);
+static int ask_ync(AdEditor *e, int local, const char *question);
+
+/* Moebius's Crop: the canvas becomes just the marked block. */
+static void crop_to_block(AdEditor *e, int local) {
+    int x0, y0, x1, y1, x, y, ice = e->canvas.ice;
+    char q[100];
+    AdCanvas c;
+    if (e->wall) { set_message(e, "The shared wall can't be cropped"); return; }
+    sel_rect(e, &x0, &y0, &x1, &y1);
+    snprintf(q, sizeof(q), "Crop the canvas to this %dx%d block? It can't be undone. (Y/N)",
+             x1 - x0 + 1, y1 - y0 + 1);
+    if (ask_ync(e, local, q) != 'Y') return;
+    if (!ad_canvas_init(&c, x1 - x0 + 1, AD_CANVAS_MIN_H)) { set_message(e, "Out of memory"); return; }
+    c.ice = ice;
+    for (y = y0; y <= y1; y++)
+        for (x = x0; x <= x1; x++) {
+            AdCell cell = ad_canvas_get(&e->canvas, x, y);
+            ad_canvas_set(&c, x - x0, y - y0, cell.ch, cell.attr);
+        }
+    if (y1 - y0 + 1 > c.h) ad_canvas_touch_row(&c, y1 - y0);
+    adopt_canvas(e, &c);
+    e->dirty = 1;
+    e->edits++;
+    set_message(e, "Cropped to %dx%d (undo history cleared)", x1 - x0 + 1, y1 - y0 + 1);
+}
+
 static void block_command(AdEditor *e, int local, char cmd) {
     if (cmd == 'P') { start_paste(e); return; }
+    if (cmd == 'O') { if (e->tool == AD_TOOL_SELECT && e->anchored) crop_to_block(e, local); return; }
     if (cmd == 'L') { if (e->tool == AD_TOOL_SELECT && e->anchored) replace_color_dialog(e, local); return; }
     if (cmd == 'A') {
         if (e->tool != AD_TOOL_SELECT) set_tool(e, AD_TOOL_SELECT);
@@ -1025,6 +1130,7 @@ static void tool_menu(AdEditor *e, int local) {
         "K Select   copy/cut/move/paste blocks",
         "C Colorize recolor, keep the drawing",
         "T Text     big letters in TheDraw fonts",
+        "R Reference image: show / hide (Esc R: more)",
         "",
         "  Tab = tool options   Esc = cancel",
     };
@@ -1056,6 +1162,7 @@ static void tool_menu(AdEditor *e, int local) {
         case 'k': case 'K': set_tool(e, AD_TOOL_SELECT); break;
         case 'c': case 'C': set_tool(e, AD_TOOL_COLORIZE); break;
         case 't': case 'T': font_tool(e, local); break;
+        case 'r': case 'R': ref_toggle(e); break;
         default: break;
     }
 }
@@ -1072,17 +1179,17 @@ static int help_screen(AdEditor *e, int local) {
         "^T T    TheDraw font text   ^T C  Colorize (recolor)",
         "^D      insert/delete line or column  Esc J  wall",
         "^K      color picker           ^G  character picker",
-        "^Z ^Y   undo / redo",
+        "^Z ^Y   undo / redo            ^C ^X  copy / cut block",
+        "Shift+arrows  mark a block (then ^C ^X Del M, or ^V)",
         "Tab     tool option (pen, box style, fill mode...)",
         "Space   Draw: type space; other tools: anchor/apply",
         "Enter   Draw: new line;  other tools: same as Space",
         "Ins     Draw: insert mode   Bksp  erase / lighten",
         "Esc     back out: paste > mark > tool > main menu",
-        "^W      show / hide the toolbox (wide screens)",
-        "^L      redraw screen",
+        "^W      toolbox on / off       ^L  redraw screen",
+        "Esc R   reference image        ^T R  show / hide it",
         "Mouse   left: draw / drag shapes   right: pick up",
         "        wheel: scroll   click the status bar items",
-        "",
         "  press any key",
     };
     AdKey k;
@@ -1136,7 +1243,9 @@ static char block_menu(AdEditor *e, int local, int mx, int my) {
         { 'C', "C  Copy" }, { 'X', "X  Cut" }, { 'P', "P  Paste" }, { 'D', "D  Delete" },
         { 'F', "F  Fill with brush" }, { 'R', "R  Recolor (keep art)" }, { 'M', "M  Move" },
         { 'H', "H  Flip left-right" }, { 'V', "V  Flip upside-down" }, { 'S', "S  Swap FG / BG" },
-        { 'L', "L  Replace a color..." }, { 'N', "N  Center each row" }, { 'A', "A  Select all" } };
+        { 'L', "L  Replace a color..." }, { 'N', "N  Center each row" },
+        { '<', "<  Rows to the left" }, { '>', ">  Rows to the right" },
+        { 'O', "O  Crop canvas to it" }, { 'A', "A  Select all" } };
     int n = (int)(sizeof(ITEMS) / sizeof(ITEMS[0])), width = 24, height = n + 2, sel = 0, i;
     int col0 = mx + 1, row0 = my;
     int marked = e->anchored && !e->pasting;
@@ -1149,7 +1258,7 @@ static char block_menu(AdEditor *e, int local, int mx, int my) {
         paint_all(e);
         frame(e, col0, row0, width, height, "Block");
         for (i = 0; i < n; i++) {
-            int ok = strchr("CXDFMRHVSLN", ITEMS[i].key) ? marked : ITEMS[i].key == 'P' ? e->clip.cells != NULL : 1;
+            int ok = strchr("CXDFMRHVSLN<>O", ITEMS[i].key) ? marked : ITEMS[i].key == 'P' ? e->clip.cells != NULL : 1;
             char line[32];
             snprintf(line, sizeof(line), " %-*s", width - 3, ITEMS[i].label);
             ad_screen_puts(&e->screen, col0 + 1, row0 + 1 + i, line,
@@ -1168,10 +1277,11 @@ static char block_menu(AdEditor *e, int local, int mx, int my) {
             k.ch = ITEMS[k.my - row0 - 1].key;
         }
         if (k.kind == AD_KEY_CHAR) {
-            char c = (char)(k.ch & ~0x20);
+            char c = (char)toupper((unsigned char)k.ch);
+            if (c == ',' || c == '.') c = c == ',' ? '<' : '>';   /* the same keys unshifted */
             for (i = 0; i < n; i++) {
                 if (ITEMS[i].key != c) continue;
-                if (strchr("CXDFMRHVSLN", c) && !marked) break;
+                if (strchr("CXDFMRHVSLN<>O", c) && !marked) break;
                 if (c == 'P' && !e->clip.cells) break;
                 ad_screen_full_redraw(&e->screen);
                 return c;
@@ -1720,7 +1830,7 @@ static int canvas_dialog(AdEditor *e, int local) {
                 e->pasting = 0;
                 layout(e, e->screen.w, e->screen.h);
                 clamp_cursor(e);
-                e->dirty = 1;
+                e->dirty = 1; e->edits++;
                 set_message(e, "Canvas is now %dx%d (undo history cleared)", vals[0], vals[1]);
                 return 1;
             default:
@@ -2068,7 +2178,7 @@ static int browser(AdEditor *e, int local, int save_mode, char *out, size_t outs
         if (sel >= scroll + list_rows) scroll = sel - list_rows + 1;
 
         paint_all(e);
-        frame(e, col0, row0, width, height, save_mode ? "Save drawing" : g_browse_images ? "Import an image" : "Open drawing");
+        frame(e, col0, row0, width, height, save_mode ? "Save drawing" : g_browse_images == 2 ? "Reference image" : g_browse_images ? "Import an image" : "Open drawing");
         if (sysop) {
             size_t n = strlen(dir);
             snprintf(line, sizeof(line), "%.*s", width - 4, n > (size_t)(width - 4) ? dir + n - (width - 4) : dir);
@@ -2138,6 +2248,14 @@ static int browser(AdEditor *e, int local, int save_mode, char *out, size_t outs
                     size_t n = strlen(name);
                     if (n < AD_NAME_MAX) { name[n] = k.ch; name[n + 1] = 0; }
                     list_focus = 0;
+                } else if (!save_mode && total > have_up && k.ch > ' ') {
+                    /* type a letter: the next entry starting with it */
+                    int i, c = tolower((unsigned char)k.ch), cnt = total - have_up;
+                    int from = sel - have_up;
+                    for (i = 1; i <= cnt; i++) {
+                        int j = ((from < 0 ? -1 : from) + i) % cnt;
+                        if (tolower((unsigned char)list.e[j].name[0]) == c) { sel = j + have_up; list_focus = 1; break; }
+                    }
                 }
                 break;
             case AD_KEY_MOUSE:
@@ -2335,6 +2453,7 @@ static int do_save(AdEditor *e, int local, int save_as) {
     }
     snprintf(e->path, sizeof(e->path), "%s", path);
     e->dirty = 0;
+    recover_clear(e);
     set_message(e, "Saved %.50s", base_name(path));
     return 1;
 }
@@ -2349,9 +2468,60 @@ static int ok_to_discard(AdEditor *e, int local, const char *verb) {
     r = ask_ync(e, local, q);
     if (r < 0) return -1;
     if (r == 0) return 0;
-    if (r == 'N') return 1;
+    if (r == 'N') {                                    /* thrown away on purpose */
+        recover_clear(e);
+        e->discarded_at = e->edits + 1;   /* no recovery copy unless it changes again */
+        return 1;
+    }
     r = do_save(e, local, 0);
     return r < 0 ? -1 : r;
+}
+
+/* ------------------------------------------------------------ recovery */
+
+/* The recovery copy lives in the artist's own folder: recover.ans (ANSI
+   with SAUCE, whatever format the drawing is saved in) and recover.inf
+   (the file it came from, for the sysop's next Save). */
+static void recover_paths(const AdEditor *e, char *ans, char *inf, size_t n) {
+    ad_path_join(e->door->user_dir, "recover.ans", ans, n);
+    ad_path_join(e->door->user_dir, "recover.inf", inf, n);
+}
+
+/* Writes the recovery copy if the drawing has unsaved changes. */
+static void recover_write(AdEditor *e) {
+    char ans[AD_PATH_MAX], inf[AD_PATH_MAX], err[160];
+    AdSauce meta;
+    FILE *f;
+    if (!e->door || e->wall || !e->dirty) return;
+    if (e->discarded_at && e->discarded_at == e->edits + 1) return;   /* "don't save" */
+    recover_paths(e, ans, inf, sizeof(ans));
+    meta = e->sauce;
+    meta.format = 0;
+    meta.clear_screen = 0;
+    meta.speed = 0;
+    if (!ad_ans_save(ans, &e->canvas, &meta, err, sizeof(err))) return;
+    f = fopen(inf, "w");
+    if (f) {
+        fprintf(f, "%s\n", e->path);
+        fclose(f);
+    }
+    e->saved_edits = e->edits;
+    e->recover_at = (long)time(NULL);
+}
+
+/* Saved, or knowingly thrown away: no recovery copy any more. */
+static void recover_clear(AdEditor *e) {
+    char ans[AD_PATH_MAX], inf[AD_PATH_MAX];
+    if (!e->door) return;
+    recover_paths(e, ans, inf, sizeof(ans));
+    remove(ans);
+    remove(inf);
+}
+
+/* Every couple of minutes while there are new changes. */
+static void recover_tick(AdEditor *e) {
+    long now = (long)time(NULL);
+    if (e->dirty && e->edits != e->saved_edits && now - e->recover_at >= 120) recover_write(e);
 }
 
 /* Swaps a freshly prepared canvas in: new layout, cursor home, no undo. */
@@ -2391,6 +2561,89 @@ static int do_open(AdEditor *e, int local) {
     e->dirty = 0;
     set_message(e, "Opened %.40s (%dx%d%s)", base_name(path), e->canvas.w, e->canvas.h,
                 e->canvas.ice ? ", iCE" : "");
+    return 1;
+}
+
+static int ask_ync(AdEditor *e, int local, const char *question);
+
+/* At the start: a drawing left unsaved last time (a dropped line, the
+   idle timer, a crash) is offered back. Returns 1 recovered, 0 not,
+   -1 hang-up. */
+static int recover_offer(AdEditor *e, int local) {
+    char ans[AD_PATH_MAX], inf[AD_PATH_MAX], err[160], q[120];
+    AdCanvas c;
+    AdSauce meta;
+    int r;
+    recover_paths(e, ans, inf, sizeof(ans));
+    if (!ad_file_exists(ans)) return 0;
+    snprintf(q, sizeof(q), "Your last drawing wasn't saved. Bring it back? (Y/N)");
+    r = ask_ync(e, local, q);
+    if (r < 0) return -1;
+    if (r != 'Y') {
+        recover_clear(e);
+        set_message(e, "Started fresh -- the unsaved drawing is gone");
+        return 0;
+    }
+    if (!ad_canvas_init(&c, AD_CANVAS_W, AD_CANVAS_MIN_H)) return 0;
+    memset(&meta, 0, sizeof(meta));
+    if (!ad_ans_load(ans, &c, &meta, err, sizeof(err))) {
+        ad_canvas_free(&c);
+        set_message(e, "Couldn't read the unsaved drawing: %.40s", err);
+        return 0;
+    }
+    adopt_canvas(e, &c);
+    e->sauce = meta;
+    e->path[0] = 0;
+    {
+        FILE *f = fopen(inf, "r");
+        char line[AD_PATH_MAX];
+        /* the file it came from -- only a sysop saves by path */
+        if (f) {
+            if (fgets(line, sizeof(line), f) && e->door->sysop) {
+                line[strcspn(line, "\r\n")] = 0;
+                snprintf(e->path, sizeof(e->path), "%s", line);
+            }
+            fclose(f);
+        }
+    }
+    e->dirty = 1; e->edits++;
+    set_message(e, "Welcome back -- here's your unsaved drawing. Save it with Esc, S.");
+    return 1;
+}
+
+/* Moebius's Revert to Last Save: the file as it was last saved. */
+static int do_revert(AdEditor *e, int local) {
+    char err[160];
+    AdCanvas c;
+    AdSauce meta;
+    int r;
+    if (!e->path[0] || !ad_file_exists(e->path)) {
+        set_message(e, "Nothing to go back to -- this drawing hasn't been saved yet");
+        return 1;
+    }
+    if (!e->dirty) {
+        set_message(e, "No changes since it was saved");
+        return 1;
+    }
+    r = ask_ync(e, local, "Throw away your changes since the last save? (Y/N)");
+    if (r < 0) return 0;
+    if (r != 'Y') return 1;
+    if (!ad_canvas_init(&c, AD_CANVAS_W, AD_CANVAS_MIN_H)) { set_message(e, "Out of memory"); return 1; }
+    if (!ad_ans_load(e->path, &c, &meta, err, sizeof(err))) {
+        ad_canvas_free(&c);
+        set_message(e, "Couldn't read it: %.50s", err);
+        return 1;
+    }
+    {
+        int cx = e->cx, cy = e->cy, top = e->top;
+        adopt_canvas(e, &c);
+        e->cx = cx; e->cy = cy; e->top = top;   /* stay where you were */
+        clamp_cursor(e);
+    }
+    e->sauce = meta;
+    e->dirty = 0;
+    recover_clear(e);
+    set_message(e, "Back to the saved %.40s", base_name(e->path));
     return 1;
 }
 
@@ -2483,7 +2736,7 @@ static int sauce_dialog(AdEditor *e, int local) {
     if (r < 0) return 0;
     if (r == 1) {
         if (strcmp(t, e->sauce.title) || strcmp(a, e->sauce.author) || strcmp(g, e->sauce.group))
-            e->dirty = 1;
+            e->dirty = 1; e->edits++;
         snprintf(e->sauce.title, sizeof(e->sauce.title), "%s", t);
         snprintf(e->sauce.author, sizeof(e->sauce.author), "%s", a);
         snprintf(e->sauce.group, sizeof(e->sauce.group), "%s", g);
@@ -2576,7 +2829,7 @@ static int do_publish(AdEditor *e, int local) {
     if (r < 0) return 0;
     if (r == 0) return 1;
     if (strcmp(t, e->sauce.title) || strcmp(a, e->sauce.author) || strcmp(g, e->sauce.group))
-        e->dirty = 1;
+        e->dirty = 1; e->edits++;
     snprintf(e->sauce.title, sizeof(e->sauce.title), "%s", t);
     snprintf(e->sauce.author, sizeof(e->sauce.author), "%s", a);
     snprintf(e->sauce.group, sizeof(e->sauce.group), "%s", g);
@@ -3056,7 +3309,7 @@ static int import_image_data(AdEditor *e, int local, const unsigned char *data, 
                     snprintf(e->sauce.title, sizeof(e->sauce.title), "%.35s", t);
                 }
                 e->path[0] = 0;
-                e->dirty = 1;
+                e->dirty = 1; e->edits++;
                 set_message(e, "Imported %dx%d image as %dx%d -- Save as to keep it", iw, ih, e->canvas.w, e->canvas.h);
                 return 1;
             }
@@ -3085,6 +3338,9 @@ static unsigned char *read_file(const char *path, size_t max, size_t *len) {
 
 #define UPLOAD_MAX (8L * 1024 * 1024)
 
+static int g_upload_ref = 0;     /* do_upload(): the image is a reference image */
+static int ref_take(AdEditor *e, unsigned char *data, size_t len, const char *name);
+
 /* U: the caller uploads a drawing (kept in their folder, then opened) or
    an image (imported). Returns 0 on hangup. */
 static int do_upload(AdEditor *e, int local) {
@@ -3094,9 +3350,12 @@ static int do_upload(AdEditor *e, int local) {
         set_message(e, "Uploads come from a caller's terminal -- use Open here");
         return 1;
     }
-    r = ok_to_discard(e, local, "upload another");
-    if (r <= 0) return r < 0 ? 0 : 1;
-    set_message(e, "Start the ZMODEM upload in your terminal now (a drawing or an image; Esc cancels)");
+    if (!g_upload_ref) {
+        r = ok_to_discard(e, local, "upload another");
+        if (r <= 0) return r < 0 ? 0 : 1;
+    }
+    set_message(e, g_upload_ref ? "Start the ZMODEM upload of your image now (PNG, JPEG, GIF or BMP; Esc cancels)"
+                                : "Start the ZMODEM upload in your terminal now (a drawing or an image; Esc cancels)");
     paint_all(e);
     flush_at_cursor(e);
     rc = ad_xfer_receive(e->door, UPLOAD_MAX, &got);
@@ -3107,6 +3366,15 @@ static int do_upload(AdEditor *e, int local) {
         set_message(e, "%s", rc == AD_ZM_NO_RECEIVER ? "No upload started"
                             : rc == AD_ZM_CANCELLED ? "Upload cancelled"
                             : rc == AD_ZM_FAILED ? "Upload failed" : ad_zm_result_text(rc));
+        return 1;
+    }
+    if (g_upload_ref) {
+        if (!ad_image_name(got.name)) {
+            free(got.data);
+            set_message(e, "That isn't an image (PNG, JPEG, GIF or BMP)");
+            return 1;
+        }
+        ref_take(e, got.data, got.len, got.name);   /* keeps got.data */
         return 1;
     }
     if (ad_image_name(got.name)) {
@@ -3151,12 +3419,37 @@ static int do_upload(AdEditor *e, int local) {
     }
 }
 
-/* M: image import. The sysop picks a file on disk; a caller uploads it. */
+/* M: image import. First asks what the picture is for: art made from
+   it, or a reference image to draw over (Esc R). The sysop picks a
+   file on disk; a caller uploads it. */
+static int ref_load(AdEditor *e, int local);
 static int do_import(AdEditor *e, int local) {
+    static const char *const ASK[] = {
+        "Import an image",
+        "",
+        "A Turn it into ANSI art",
+        "R Reference image: draw over it",
+        "",
+        "  Esc = cancel",
+    };
     char path[AD_PATH_MAX];
     unsigned char *data;
     size_t len;
-    int r;
+    int r, n = (int)(sizeof(ASK) / sizeof(ASK[0]));
+    AdKey k;
+    paint_all(e);
+    popup(e, ASK, n, 38);
+    flush_at_cursor(e);
+    k = popup_key(e, local);
+    ad_screen_full_redraw(&e->screen);
+    if (k.kind == AD_KEY_HANGUP) return 0;
+    if (k.kind == AD_KEY_MOUSE && k.mbutton == 0) {
+        int row = k.my - popup_row0(e, n);
+        if (row == 2 || row == 3) { k.kind = AD_KEY_CHAR; k.ch = ASK[row][0]; }
+    }
+    if (k.kind != AD_KEY_CHAR) return 1;
+    if ((k.ch & ~0x20) == 'R') return ref_load(e, local);
+    if ((k.ch & ~0x20) != 'A' && k.ch != '\r') return 1;
     if (!e->door->sysop) {
         set_message(e, "Upload your image (PNG, JPEG, GIF or BMP) -- it's imported when it arrives");
         return do_upload(e, local);
@@ -3178,6 +3471,188 @@ static int do_import(AdEditor *e, int local) {
     return r;
 }
 
+/* ------------------------------------------------------------ reference image */
+
+/* Renders the reference image at ref_cols columns. Returns 1 on success. */
+static int ref_render(AdEditor *e, char *err, size_t errsz) {
+    AdCanvas c;
+    if (!e->ref_data) return 0;
+    memset(&c, 0, sizeof(c));
+    if (!ad_image_to_canvas(e->ref_data, e->ref_len, e->ref_cols, 1, 0, &c, NULL, NULL, err, errsz))
+        return 0;
+    if (e->ref_ok) ad_canvas_free(&e->ref);
+    e->ref = c;
+    e->ref_ok = 1;
+    return 1;
+}
+
+/* Takes ownership of data: a new reference image, fitted to the canvas
+   width at the top-left, and shown. Returns 1 on success. */
+static int ref_take(AdEditor *e, unsigned char *data, size_t len, const char *name) {
+    char err[160];
+    unsigned char *old = e->ref_data;
+    size_t old_len = e->ref_len;
+    int old_cols = e->ref_cols;
+    e->ref_data = data;
+    e->ref_len = len;
+    e->ref_cols = e->canvas.w;
+    if (!ref_render(e, err, sizeof(err))) {
+        free(data);
+        e->ref_data = old;
+        e->ref_len = old_len;
+        e->ref_cols = old_cols;
+        set_message(e, "Couldn't use that image: %.50s", err);
+        return 0;
+    }
+    free(old);
+    e->ref_x = e->ref_y = 0;
+    e->ref_show = 1;
+    snprintf(e->ref_name, sizeof(e->ref_name), "%.60s", name);
+    set_message(e, "Reference %.30s -- ^T R hides it; Esc R moves or fades it", name);
+    return 1;
+}
+
+static void ref_clear(AdEditor *e) {
+    if (e->ref_ok) ad_canvas_free(&e->ref);
+    free(e->ref_data);
+    e->ref_data = NULL;
+    e->ref_len = 0;
+    e->ref_ok = 0;
+    e->ref_show = 0;
+    e->ref_adjust = 0;
+    e->ref_name[0] = 0;
+}
+
+static void ref_toggle(AdEditor *e) {
+    if (!e->ref_ok) {
+        set_message(e, "No reference image yet -- Esc R L loads one");
+        return;
+    }
+    e->ref_show = !e->ref_show;
+    set_message(e, e->ref_show ? "Reference image shown (^T R hides it)" : "Reference image hidden (^T R shows it)");
+}
+
+static void ref_adjust_message(AdEditor *e) {
+    set_message(e, "Reference: arrows move  +/- size (%d cols)  F fit  Enter done", e->ref_cols);
+}
+
+/* Adjust mode: the image moves and resizes live, over the drawing. */
+static int ref_adjust_key(AdEditor *e, AdKey k) {
+    int step = (k.mods & (AD_MOD_SHIFT | AD_MOD_CTRL)) ? 8 : 1, resize = 0;
+    char err[160];
+    switch (k.kind) {
+        case AD_KEY_UP: e->ref_y -= step; break;
+        case AD_KEY_DOWN: e->ref_y += step; break;
+        case AD_KEY_LEFT: e->ref_x -= step; break;
+        case AD_KEY_RIGHT: e->ref_x += step; break;
+        case AD_KEY_PGUP: e->ref_y -= e->view_h; break;
+        case AD_KEY_PGDN: e->ref_y += e->view_h; break;
+        case AD_KEY_HOME: e->ref_x = e->ref_y = 0; break;
+        case AD_KEY_ENTER: case AD_KEY_ESCAPE:
+            e->ref_adjust = 0;
+            set_message(e, "Reference image placed -- ^T R hides it");
+            return 1;
+        case AD_KEY_CHAR:
+            if (k.ch == '+' || k.ch == '=' || k.ch == ']') resize = k.ch == ']' ? 1 : 4;
+            else if (k.ch == '-' || k.ch == '_' || k.ch == '[') resize = k.ch == '[' ? -1 : -4;
+            else if ((k.ch & ~0x20) == 'F') { e->ref_cols = e->canvas.w; e->ref_x = 0; resize = 0; ref_render(e, err, sizeof(err)); }
+            break;
+        default: break;
+    }
+    if (e->ref_x > e->canvas.w - 1) e->ref_x = e->canvas.w - 1;
+    if (e->ref_x < -e->ref.w + 1) e->ref_x = -e->ref.w + 1;
+    if (e->ref_y > AD_CANVAS_MAX_H - 1) e->ref_y = AD_CANVAS_MAX_H - 1;
+    if (e->ref_y < -e->ref.h + 1) e->ref_y = -e->ref.h + 1;
+    if (resize) {
+        int w = e->ref_cols + resize;
+        if (w < 4) w = 4;
+        if (w > AD_CANVAS_MAX_W) w = AD_CANVAS_MAX_W;
+        if (w != e->ref_cols) {
+            int old = e->ref_cols;
+            e->ref_cols = w;
+            if (!ref_render(e, err, sizeof(err))) e->ref_cols = old;
+        }
+    }
+    ref_adjust_message(e);
+    return 1;
+}
+
+/* Loads a reference image: the sysop picks a file on disk, a caller
+   uploads one. Returns 0 on hang-up. */
+static int ref_load(AdEditor *e, int local) {
+    char path[AD_PATH_MAX];
+    unsigned char *data;
+    size_t len;
+    int r;
+    if (!e->door->sysop) {
+        g_upload_ref = 1;
+        r = do_upload(e, local);
+        g_upload_ref = 0;
+        return r;
+    }
+    g_browse_images = 2;
+    r = browser(e, local, 0, path, sizeof(path));
+    g_browse_images = 0;
+    if (r < 0) return 0;
+    if (r == 0) return 1;
+    data = read_file(path, 32L * 1024 * 1024, &len);
+    if (!data) { set_message(e, "Couldn't read that file"); return 1; }
+    ref_take(e, data, len, base_name(path));
+    return 1;
+}
+
+/* Esc, R: the reference image menu. Returns 0 on hang-up. */
+static int ref_menu(AdEditor *e, int local) {
+    static const char *const STYLE[] = { "Light \xB0", "Medium \xB1", "Full color" };
+    char l_show[48], l_style[48], l_name[48];
+    const char *lines[10];
+    int n = 0;
+    AdKey k;
+    snprintf(l_name, sizeof(l_name), "%.36s", e->ref_ok ? e->ref_name : "(none loaded)");
+    snprintf(l_show, sizeof(l_show), "V Show/hide (^T R) now %s", e->ref_ok && e->ref_show ? "shown" : "hidden");
+    snprintf(l_style, sizeof(l_style), "S Strength         %s", STYLE[e->ref_style]);
+    lines[n++] = "Reference image (to draw over)";
+    lines[n++] = l_name;
+    lines[n++] = "";
+    lines[n++] = "L Load an image (PNG/JPG/GIF/BMP)";
+    lines[n++] = l_show;
+    lines[n++] = l_style;
+    lines[n++] = "M Move / resize it";
+    lines[n++] = "C Clear it";
+    lines[n++] = "";
+    lines[n++] = "Only you see it -- it's never saved.";
+    paint_all(e);
+    popup(e, lines, n, 42);
+    flush_at_cursor(e);
+    k = popup_key(e, local);
+    ad_screen_full_redraw(&e->screen);
+    if (k.kind == AD_KEY_HANGUP) return 0;
+    if (k.kind == AD_KEY_MOUSE && k.mbutton == 0) {
+        int row = k.my - popup_row0(e, n);
+        if (row >= 3 && row <= 7) { k.kind = AD_KEY_CHAR; k.ch = lines[row][0]; }
+    }
+    if (k.kind != AD_KEY_CHAR) return 1;
+    switch (k.ch & ~0x20) {
+        case 'L': return ref_load(e, local);
+        case 'V': ref_toggle(e); return 1;
+        case 'S':
+            e->ref_style = (e->ref_style + 1) % 3;
+            if (e->ref_ok) e->ref_show = 1;
+            set_message(e, "Reference image: %s", STYLE[e->ref_style]);
+            return 1;
+        case 'M':
+            if (!e->ref_ok) { set_message(e, "No reference image yet -- L loads one"); return 1; }
+            e->ref_show = 1;
+            e->ref_adjust = 1;
+            ref_adjust_message(e);
+            return 1;
+        case 'C':
+            if (e->ref_ok) { ref_clear(e); set_message(e, "Reference image cleared"); }
+            return 1;
+        default: return 1;
+    }
+}
+
 /* Esc's last stop: the main menu. Returns 0 when the artist quits. */
 static int main_menu(AdEditor *e, int local) {
     static const char *const LINES[] = {
@@ -3190,7 +3665,8 @@ static int main_menu(AdEditor *e, int local) {
         "M Image import    E Edit F-keys",
         "K Colors          G Characters",
         "T Tools           H Help",
-        "J Shared wall (draw together)",
+        "R Reference image (trace a picture)",
+        "J Shared wall     V Revert to saved",
         "W Toolbox on/off  Q Quit",
         "",
         "  Esc = back to drawing",
@@ -3220,7 +3696,8 @@ static int main_menu(AdEditor *e, int local) {
     if (k.kind == AD_KEY_MOUSE && k.mbutton == 0) {
         int row = k.my - popup_row0(e, n);
         if (row >= 1 && row < n && LINES[row][0] != ' ' && LINES[row][0]) {
-            const char *second = strchr(LINES[row] + 1, ' ');
+            /* the second item starts after a run of spaces mid-line */
+            const char *second = strstr(LINES[row] + 2, "  ");
             k.kind = AD_KEY_CHAR;
             k.ch = LINES[row][0];
             /* two-item lines: the right half picks the second item */
@@ -3253,6 +3730,10 @@ static int menu_command(AdEditor *e, int local, char c) {
         case 'I': return sauce_dialog(e, local);
         case 'C': return canvas_dialog(e, local);
         case 'W': toggle_sidebar(e); return 1;
+        case 'R': return ref_menu(e, local);
+        case 'V':
+            if (e->wall) { set_message(e, "The shared wall has no saved copy to go back to"); return 1; }
+            return do_revert(e, local);
         case 'D': return do_download(e);
         case 'U': return do_upload(e, local);
         case 'M': return do_import(e, local);
@@ -3285,6 +3766,12 @@ static void fkey_glyph(AdEditor *e, int idx) {
 
 static void handle_ctrl(AdEditor *e, char c, int local) {
     switch (c) {
+        case 'C':
+        case 'X':
+            /* copy / cut the marked block, as in any other program */
+            if (e->tool == AD_TOOL_SELECT && e->anchored) select_command(e, c);
+            else set_message(e, "Mark a block first: Shift+arrows, or drag with the Select tool");
+            break;
         case 'A':
             e->ctrl_a = 1;
             set_message(e, "^A: press 1-0 for the F1-F10 glyph");
@@ -3297,7 +3784,7 @@ static void handle_ctrl(AdEditor *e, char c, int local) {
             break;
         case 'E':
             e->canvas.ice = !e->canvas.ice;
-            e->dirty = 1;  /* saved into the file's SAUCE flags */
+            e->dirty = 1; e->edits++;  /* saved into the file's SAUCE flags */
             if (!e->canvas.ice) e->bg &= 7;
             ad_screen_set_ice(&e->screen, e->canvas.ice);
             set_message(e, e->canvas.ice ? "iCE colors ON (16 backgrounds)"
@@ -3347,7 +3834,7 @@ static void handle_ctrl(AdEditor *e, char c, int local) {
 
 static void undo_redo(AdEditor *e, int redo) {
     int ok = redo ? ad_undo_redo(&e->undo, &e->canvas) : ad_undo_undo(&e->undo, &e->canvas);
-    if (ok) e->dirty = 1;
+    if (ok) { e->dirty = 1; e->edits++; }
     if (!ok) {
         set_message(e, redo ? "Nothing to redo" : "Nothing to undo");
         return;
@@ -3552,6 +4039,14 @@ static int handle_mouse(AdEditor *e, AdKey k, int local) {
     }
     /* a press */
     if (e->mouse_drag) mouse_up(e);  /* lost release: finish it now */
+    if ((k.mods & AD_MOD_SHIFT) && k.mbutton == 0 && e->tool == AD_TOOL_SELECT && e->anchored) {
+        /* Shift+click: stretch the marked block to here */
+        e->cx = k.mx;
+        e->cy = e->top + k.my;
+        clamp_cursor(e);
+        e->mouse_drag = 1;
+        return 1;
+    }
     if (k.mbutton == 2 && e->tool == AD_TOOL_SELECT && e->anchored) {
         /* right-click keeps the block: the menu acts on it */
         mouse_press(e, 2);
@@ -3571,11 +4066,55 @@ static int handle_mouse(AdEditor *e, AdKey k, int local) {
 }
 
 /* Returns 0 when the session should end. */
+/* Shift + an arrow, Home/End or PgUp/PgDn: marks a block from the
+   cursor, in any tool, the way text editors and Moebius do. The first
+   one anchors at the cursor; Esc (or finishing a block command) goes
+   back to the tool in use before. */
+static int is_nav_key(AdKeyKind k) {
+    return k == AD_KEY_UP || k == AD_KEY_DOWN || k == AD_KEY_LEFT || k == AD_KEY_RIGHT ||
+           k == AD_KEY_HOME || k == AD_KEY_END || k == AD_KEY_PGUP || k == AD_KEY_PGDN;
+}
+
+static void shift_select_begin(AdEditor *e) {
+    if (e->tool == AD_TOOL_SELECT && e->anchored) return;      /* extending it */
+    if (e->tool != AD_TOOL_SELECT) {
+        AdTool was = e->tool;
+        set_tool(e, AD_TOOL_SELECT);
+        e->sel_return = (int)was + 1;
+    }
+    e->anchored = 1;
+    e->ax = e->cx;
+    e->ay = e->cy;
+    e->apy = cursor_py(e);
+}
+
+static void sel_return_tool(AdEditor *e) {
+    if (e->sel_return && e->tool == AD_TOOL_SELECT && !e->anchored && !e->pasting) {
+        AdTool t = (AdTool)(e->sel_return - 1);
+        e->sel_return = 0;
+        e->tool = t;      /* not set_tool(): keep the block command's message */
+    }
+}
+
 static int handle_key(AdEditor *e, AdKey k, int local) {
     if (e->ctrl_a) {
         e->ctrl_a = 0;
         if (k.kind == AD_KEY_CHAR && k.ch >= '0' && k.ch <= '9')
             fkey_glyph(e, (k.ch == '0') ? 9 : k.ch - '1');
+        return 1;
+    }
+    if (e->ref_adjust && k.kind != AD_KEY_MOUSE && k.kind != AD_KEY_RESIZE && k.kind != AD_KEY_HANGUP
+        && k.kind != AD_KEY_CLOSE)
+        return ref_adjust_key(e, k);
+    if ((k.mods & AD_MOD_SHIFT) && is_nav_key(k.kind) && !e->pasting) {
+        int x0, y0, x1, y1;
+        shift_select_begin(e);
+        k.mods = 0;
+        handle_key(e, k, local);           /* the move itself */
+        clamp_cursor(e);
+        sel_rect(e, &x0, &y0, &x1, &y1);
+        set_message(e, "Marked %dx%d: ^C copy ^X cut Del erase M move",
+                    x1 - x0 + 1, y1 - y0 + 1);
         return 1;
     }
 
@@ -3637,9 +4176,10 @@ static int handle_key(AdEditor *e, AdKey k, int local) {
             } else if (k.ch == ' ') {
                 tool_action(e);
             } else if (e->tool == AD_TOOL_SELECT) {
-                char c = (char)(k.ch & ~0x20);
-                if (e->anchored && strchr("CXMDFRHVSN", c)) select_command(e, c);
-                else if (c == 'P' || c == 'A' || c == 'L') block_command(e, local, c);
+                char c = (char)toupper((unsigned char)k.ch);
+                if (c == ',' || c == '.') c = c == ',' ? '<' : '>';
+                if (e->anchored && strchr("CXMDFRHVSN<>", c)) select_command(e, c);
+                else if (c == 'P' || c == 'A' || c == 'L' || c == 'O') block_command(e, local, c);
             } else {
                 e->brush = (unsigned char)k.ch;
                 set_message(e, "Brush: %c", k.ch);
@@ -3672,7 +4212,7 @@ static int handle_key(AdEditor *e, AdKey k, int local) {
             break;
         case AD_KEY_ESCAPE:
             if (e->pasting) e->pasting = 0;
-            else if (e->anchored) e->anchored = 0;
+            else if (e->anchored) { e->anchored = 0; sel_return_tool(e); }
             else if (e->tool != AD_TOOL_DRAW) set_tool(e, AD_TOOL_DRAW);
             else return main_menu(e, local);
             break;
@@ -3695,24 +4235,52 @@ void ad_editor_run(AdEditor *e, const AdDoor *door) {
     ad_dout("\x1b[4 q");
     ad_screen_full_redraw(&e->screen);
     set_message(e, "Welcome, %.30s! Type to draw -- ^O for help.", door->user_name);
-    if (!canvas_choice(e, door->local)) return;
-    if (!e->message[0] || strncmp(e->message, "Canvas", 6) != 0)
+    e->last_key_at = e->recover_at = (long)time(NULL);
+    {
+        int rec = recover_offer(e, door->local);
+        if (rec < 0) return;
+        if (rec == 0 && !canvas_choice(e, door->local)) return;
+    }
+    if (!e->message[0] || (strncmp(e->message, "Canvas", 6) != 0 && strncmp(e->message, "Welcome back", 12) != 0
+                           && strncmp(e->message, "Started fresh", 13) != 0))
         set_message(e, "Welcome, %.30s! Type to draw -- ^O for help.", door->user_name);
     refresh(e);
 
     for (;;) {
         /* on the shared wall, wake up 4 times a second to trade changes */
-        AdKey k = e->wall ? ad_input_get_timeout(door->local, 250) : ad_input_get(door->local);
+        /* the wall wakes 4 times a second to trade changes; otherwise
+           every few seconds for the recovery copy and the idle timer */
+        AdKey k = ad_input_get_timeout(door->local, e->wall ? 250 : 5000);
         int skipped_before = skipped;
         if (k.kind == AD_KEY_NONE) {
-            int a = wall_sync(e), b = wall_presence(e, 0);
-            if (a || b) refresh(e);
+            long idle = (long)time(NULL) - e->last_key_at;
+            if (e->wall) {
+                int a = wall_sync(e), b = wall_presence(e, 0);
+                if (a || b) refresh(e);
+            }
+            recover_tick(e);
+            if (door->idle_minutes > 0) {
+                long limit = (long)door->idle_minutes * 60;
+                if (idle >= limit) {
+                    recover_write(e);
+                    return;
+                }
+                if (idle >= limit - 60 && !e->idle_warned) {
+                    e->idle_warned = 1;
+                    set_message(e, e->dirty ? "Still there? Closing in a minute -- your drawing will be kept."
+                                            : "Still there? ANetDRAW closes in a minute.");
+                    ad_dout("\a");
+                    refresh(e);
+                }
+            }
             continue;
         }
+        e->last_key_at = (long)time(NULL);
+        e->idle_warned = 0;
         /* a message lasts until the next key or click -- not until the
            release of the click that produced it */
         if (!(k.kind == AD_KEY_MOUSE && k.mrelease)) e->message[0] = 0;
-        if (k.kind == AD_KEY_HANGUP) return;
+        if (k.kind == AD_KEY_HANGUP) { recover_write(e); return; }
         if (k.kind == AD_KEY_CLOSE) {
             e->close_pending = 1;
         } else if (k.kind == AD_KEY_RESIZE) {
@@ -3733,12 +4301,18 @@ void ad_editor_run(AdEditor *e, const AdDoor *door) {
                released (ad_undo_begin() is a no-op while it's open) */
             ad_undo_begin(&e->undo);
             keep = handle_key(e, k, door->local);
+            sel_return_tool(e);
             if (!e->mouse_drag) {
                 int r = ad_undo_end(&e->undo);
-                if (r != 0) e->dirty = 1;  /* the drawing changed */
+                if (r != 0) { e->dirty = 1; e->edits++; }  /* the drawing changed */
                 if (r < 0) set_message(e, "That edit was too big to undo -- undo history cleared");
             }
-            if (!keep) return;
+            if (!keep) {
+                /* quitting (nothing unsaved by then) or a hang-up inside
+                   a dialog: keep any unsaved drawing for next time */
+                recover_write(e);
+                return;
+            }
             if (e->pending_undo) {
                 /* an Undo / Redo button: outside the click's undo action */
                 int redo = e->pending_undo == 2;
@@ -3756,7 +4330,10 @@ void ad_editor_run(AdEditor *e, const AdDoor *door) {
             }
             if (e->dirty) r = ok_to_discard(e, door->local, "quit");
             e->close_pending = 0;  /* a second click while it asked */
-            if (r != 0) return;
+            if (r != 0) {
+                recover_write(e);
+                return;
+            }
         }
         clamp_cursor(e);
         if (e->wall) {

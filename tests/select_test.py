@@ -177,6 +177,8 @@ def main():
         e = Door(binary, extra_args=("--data", os.path.join(root, "data")), cols=COLS, rows=ROWS)
         e.read(e.startup_secs)
         e.send(b" ", 1.0)
+        if screen_has(e, "wasn't saved. Bring it back"):   # v0.3.0: the last session hung up unsaved
+            e.send(b"n", 1.0)
         check(any("Fill the space beside the toolbox" in e.row(y) for y in range(ROWS)) and
               any("Your whole screen" in e.row(y) for y in range(ROWS)), "the question offers B and C")
         e.send(key, 1.0)

@@ -1,3 +1,54 @@
+# ANetDRAW v0.3.0 — drawing-program update (December 2026)
+
+ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, Raspberry Pi and Windows).
+
+## New since v0.2.0
+
+- **No more idle timeout in local mode.** `-L` now behaves like any
+  desktop drawing program. (OpenDoors' 200-second inactivity timer used
+  to end local sessions too.)
+- **Callers keep their work.** The door's own idle limit (`--idle N`
+  minutes, default 20, `0` = never) warns a minute before it closes.
+  If the line drops or the idle limit runs out, the unsaved drawing is
+  kept in the artist's folder and offered back on the next visit. A
+  copy is also written every two minutes while there are unsaved
+  changes.
+- **Keyboard selection.** Shift+arrows (and Shift+Home/End/PgUp/PgDn)
+  mark a block from any tool; Ctrl+C copies, Ctrl+X cuts, Del erases,
+  Esc goes back to the tool you were using. Shift+click stretches a
+  marked block. On Linux terminals these keys used to type `1;2C` onto
+  the canvas.
+- **Keys with modifiers are understood.** Shift/Ctrl/Alt + arrows,
+  Home/End, PgUp/PgDn, Delete, the F-keys and Shift+Tab, in the xterm
+  and rxvt forms. Unknown escape sequences are ignored instead of being
+  typed onto the canvas.
+- **Reference image** (a tracing image): Esc R, the toolbox's Ref
+  button, or Image import then R loads a PNG,
+  JPEG, GIF or BMP behind the canvas. It shows through the empty cells
+  as a light or medium shade, or in full color. You can move and resize
+  it live (Esc R M), and show or hide it with ^T R. It is only on your
+  screen: never saved and never sent to the shared wall. Callers upload
+  their image by ZMODEM; the sysop and local mode pick a file.
+- **More block commands from Moebius:** `<` / `>` move each row to the
+  block's left or right edge, and O crops the canvas to the block.
+- **Revert to saved** (Esc V) goes back to the last saved copy.
+- The file browser jumps to the first entry starting with a typed
+  letter.
+
+## Fixed
+
+- Clicking the right-hand item of a two-item line in the main menu
+  (for example "O Open...") ran the left-hand one.
+
+## Known limits
+
+- The Raspberry Pi build hasn't been run on real hardware yet.
+- A BBS web terminal (fTelnet, a browser telnet page) on an iPad
+  decides for itself what a finger drag does. The ANetDRAW website's
+  web studio now draws properly with a finger or Apple Pencil.
+
+---
+
 # ANetDRAW v0.2.0 — second private beta: formats, uploads, wall, docs (September 2026)
 
 ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, Raspberry Pi and Windows).

@@ -19,6 +19,7 @@ and **Esc** (until the main menu opens) for everything else.
 - [F-key sets](#f-key-sets)
 - [Downloading and uploading (ZMODEM)](#downloading-and-uploading-zmodem)
 - [Image import](#image-import)
+- [Reference image](#reference-image)
 - [The gallery](#the-gallery)
 - [The shared wall](#the-shared-wall)
 
@@ -55,6 +56,7 @@ again.
 | Key | Action |
 |---|---|
 | Arrows, Home/End, PgUp/PgDn | Move the cursor (a classic canvas grows downward as you go) |
+| Shift + those keys | Mark a block from the cursor, in any tool (see Blocks). Esc goes back to the tool you were using |
 | F1-F10 | Place a glyph from the current F-key set (Draw tool), or pick it as the brush (other tools) |
 | ^A then 1-9, 0 | Same as F1-F10, for terminals that don't send F-keys |
 | ^N / ^P (or F12 / F11) | Next / previous F-key set |
@@ -62,10 +64,11 @@ again.
 | ^E | iCE colors on or off (16 background colors instead of blinking) |
 | ^U | Pick up the colors under the cursor |
 | ^R | Mirror mode: off, left/right, top/bottom, both |
-| ^T | Tools menu |
+| ^T | Tools menu (^T R shows or hides the reference image) |
 | ^K | Color picker: foreground across, background down; Enter picks both |
 | ^G | Character picker (all 256 CP437 glyphs): Enter makes it the brush; F1-F10 put it in that slot of the current F-key set |
 | ^Z / ^Y | Undo / redo. A whole fill, paste, shape or mouse drag undoes as one step |
+| ^C / ^X | Copy / cut the marked block |
 | ^V | Paste the clipboard |
 | ^D | Lines and columns at the cursor: **I** insert a line, **Y** delete the line, **C** insert a column, **X** delete the column |
 | Tab | Change the current tool's option |
@@ -74,8 +77,9 @@ again.
 | ^O | Help |
 | Esc | Back out one step: paste, then mark, then tool, then the **main menu** |
 
-^C, ^S and ^Q are never used, because BBS software or flow control can
-swallow them.
+^S and ^Q are never used, because flow control can swallow them. Some
+BBS software keeps ^C for itself; if ^C or ^X does nothing on your
+board, C and X in the Select tool do the same job.
 
 ### The main menu (Esc)
 
@@ -89,11 +93,22 @@ swallow them.
 | M | Image import | E | Edit F-keys |
 | K | Colors | G | Characters |
 | T | Tools | H | Help |
+| R | Reference image (trace a picture) | V | Revert to the last save |
 | J | Shared wall (draw together) | W | Show/hide toolbox |
 | Q | Quit | | |
 
 If you have unsaved changes, ANetDRAW asks before a new drawing, opening
 another, or quitting.
+
+### If the line drops
+
+Your drawing isn't lost when the connection drops, when you leave the
+keyboard long enough for the door to close (the sysop sets how long; you
+get a warning a minute before), or when the program stops unexpectedly.
+ANetDRAW keeps a copy of the unsaved drawing (it also writes one every
+couple of minutes while you work) and asks the next time you start:
+**Y** brings it back, **N** throws it away. On your own computer
+(`-L`) there is no idle limit at all.
 
 ## Mouse
 
@@ -132,7 +147,9 @@ Mirror mode (**^R**) applies to all the painting tools.
 ## Blocks: select, copy, paste
 
 In the **Select** tool, drag with the mouse to mark a block, or press
-Space at one corner and move to the other. Then:
+Space at one corner and move to the other. In any tool, **Shift+arrows**
+(and Shift+Home/End/PgUp/PgDn) mark a block from the cursor, the way
+text editors do, and Shift+click stretches it. Then:
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -142,7 +159,9 @@ Space at one corner and move to the other. Then:
 | H | Flip left-right | V | Flip upside-down |
 | S | Swap FG/BG | L | Replace one color with another |
 | N | Center each row | A | Select all |
-| P or ^V | Paste | | |
+| < (or ,) | Each row to the block's left edge | > (or .) | Each row to the block's right edge |
+| O | Crop the canvas to the block (asks first; can't be undone) | P or ^V | Paste |
+| ^C | Copy | ^X | Cut |
 
 Flips mirror the glyphs too, so ◄ becomes ► and ▀ becomes ▄.
 Right-click opens the same commands as a menu.
@@ -256,11 +275,32 @@ the upload box opens by itself; pick the file.
 
 ## Image import
 
-**M Image import** turns a picture into ANSI. Each character holds two
+**M Image import** first asks what the picture is for: **A** turns it
+into ANSI art, **R** loads it as a [reference image](#reference-image)
+to draw over instead. Turned into art, each character holds two
 square pixels (a half block) in the 16 colors, with optional dithering.
 Choose the width (40 to 160 columns, or the space beside the toolbox),
 dithering and iCE colors. On a BBS you upload the picture; on your own
 computer you pick it from disk.
+
+## Reference image
+
+A **reference image** (some editors call it a tracing image) is a picture
+shown faintly behind your canvas so you can draw over it. Open its menu
+with **Esc R**, or the **Ref** button in the toolbox; **M Image import**
+then **R** loads one too:
+
+| Key | Action |
+|---|---|
+| L | Load an image: PNG, JPEG, GIF or BMP. On a BBS you upload it by ZMODEM; on your own computer you pick it from disk |
+| V | Show or hide it (also **^T R** from anywhere) |
+| S | Strength: light shade, medium shade, or full color |
+| M | Move and resize it: arrows move it (Shift+arrows move 8 at a time), **+**/**-** change its width by 4 columns, **[** **]** by 1, **F** fits it to the canvas width, Home puts it back at the top-left, Enter or Esc when it's right |
+| C | Clear it |
+
+The image fills only the empty cells, so whatever you draw always shows
+on top. It's only on your screen: it's never saved with your drawing
+and others on the shared wall don't see it.
 
 ## The gallery
 
