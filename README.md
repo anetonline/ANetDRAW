@@ -1,4 +1,5 @@
-<img width="1328" height="905" alt="image" src="https://github.com/user-attachments/assets/536fdd7a-d4bc-4e75-8934-28a39ef1859c" />
+<img width="725" height="433" alt="image" src="https://github.com/user-attachments/assets/59a93c9c-d745-4028-a2da-a65b346d8e44" />
+
 
 
 # ANetDRAW
