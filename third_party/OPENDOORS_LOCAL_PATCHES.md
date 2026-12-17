@@ -80,3 +80,29 @@ reverted and against the patched build: a single mouse event took 25-26 ms
 before the fix and 0.2 ms after. An 80 Hz drag stream of 150 events left the
 screen 600+ ms behind before the fix and 0 ms behind after. The test fails on
 the reverted build and passes on the fixed one.
+
+## 4. `src/ODCom.c` — Windows socket check waited a whole timer tick (mouse lag) (2026-12-15)
+
+On Windows, `ODComGetByte()` and `ODComGetBuffer()` check the socket with
+`select()` and a fixed 100 microsecond timeout. Windows rounds any non-zero
+`select()` timeout up to a whole timer tick, about 15.6 ms, so every
+"anything waiting?" check that found nothing cost a full tick. Patch #3's
+zero-wait kernel polls never reached this code, because it ignored
+`ODMaxMSToWait`. ANetDRAW makes one such empty check after each mouse
+report, so a drag was handled at about one report per tick. That's slower
+than a browser sends them, so the 256-event input queue overflowed: a
+60-cell drag drew about 33 cells, and the button-release report was
+dropped, so the editor still thought the button was held.
+
+Fix: both Windows checks wait `ODMaxMSToWait` (capped at 200 ms), as the
+POSIX stdio branch already does. Patch #3's kernel polls set it to 0 and
+return at once. The real idle waits keep their own non-zero value, so an
+idle door still sleeps. A plain zero timeout was tried first: it made an
+idle door spin at about 28% of a core, because that fixed wait was the
+only thing pacing the idle loop.
+
+Measured on Windows 10 through the ANetBBS web terminal, a 62-report drag:
+- before: 40 reports handled, release lost, one screen update at the end;
+- after: all 62 handled, release seen, the line drawn live (41 updates),
+  done 32 ms after the drag ended;
+- idle CPU: 0.0% before, 0.2% of one core after (28% with a zero timeout).

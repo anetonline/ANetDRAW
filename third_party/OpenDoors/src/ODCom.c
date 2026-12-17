@@ -3030,8 +3030,20 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
 #ifdef ODPLAT_WIN32
                FD_ZERO(&socket_set);
                FD_SET(pPortInfo->socket,&socket_set);
-               tv.tv_sec=0;
-               tv.tv_usec=100;
+               /* ANetDRAW local patch #4: wait ODMaxMSToWait, as the
+                * POSIX stdio branch below does, instead of a fixed 100 us.
+                * Windows rounds any non-zero select() timeout up to a whole
+                * timer tick (~15.6 ms), so the fixed wait cost a tick on
+                * every "anything waiting?" check -- once per mouse report
+                * -- even the ones patch #3 sets to 0. Idle waits keep their
+                * own non-zero ODMaxMSToWait, so an idle door still sleeps. */
+               {
+                  tODMilliSec wait = ODMaxMSToWait;
+                  if(wait == OD_NO_TIMEOUT || wait > 200)
+                     wait = 200;
+                  tv.tv_sec=0;
+                  tv.tv_usec=wait * 1000;
+               }
                select_ret = select(pPortInfo->socket+1, &socket_set, NULL,
                   NULL, bWait ? NULL : &tv);
                if(select_ret == SOCKET_ERROR)
@@ -3780,8 +3792,14 @@ tODResult ODComGetBuffer(tPortHandle hPort, BYTE *pbtBuffer, int nSize,
 			FD_ZERO(&socket_set);
 			FD_SET(pPortInfo->socket,&socket_set);
 
-			tv.tv_sec=0;
-			tv.tv_usec=100;
+			/* ANetDRAW local patch #4: ODMaxMSToWait, see ODComGetByte(). */
+			{
+				tODMilliSec wait = ODMaxMSToWait;
+				if(wait == OD_NO_TIMEOUT || wait > 200)
+					wait = 200;
+				tv.tv_sec=0;
+				tv.tv_usec=wait * 1000;
+			}
 
 			if(select(pPortInfo->socket+1,&socket_set,NULL,NULL,&tv) != 1) {
 				*pnBytesRead = 0;
