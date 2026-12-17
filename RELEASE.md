@@ -1,3 +1,42 @@
+# ANetDRAW v0.3.1 — Windows mouse fix and a FreeBSD build (December 2026)
+
+ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, FreeBSD, Raspberry Pi and Windows).
+
+## New since v0.3.0
+
+- **FreeBSD build.** A static FreeBSD amd64 build,
+  `*_freebsd-x64-static.tar.gz`, made on FreeBSD 15.1. It's the same
+  program as the other builds. It was tested on FreeBSD 15.1 amd64 as a
+  door, in local mode (`./anetdraw -L` in a terminal) and with the full
+  test suite. There is no FreeBSD ARM build yet.
+- **Tested on a real Raspberry Pi.** The full test suite now passes on a
+  Raspberry Pi 3 Model B running 64-bit Debian 13.
+
+## Fixed
+
+- **Windows: mouse drags keep up.** On Windows each check for waiting
+  input cost a whole timer tick (about 15.6 ms), so a fast mouse drag
+  fell behind the mouse, dropped parts of the line, and could miss the
+  button release, leaving the editor thinking the button was still
+  held. Drags are now handled as fast as they arrive and drawn live,
+  and an idle door still uses no CPU. (OpenDoors local patch #4, see
+  `third_party/OPENDOORS_LOCAL_PATCHES.md`.)
+
+## For people building from source
+
+- The tests run on FreeBSD and on Debian: the idle-CPU check no longer
+  needs Linux's `/proc`, the ZMODEM test finds lrzsz's sender as `sz`
+  as well as `lsz`, and `test_formats.c`'s build line links `-lm`.
+- The upload test follows v0.3.0's Image import question (A or R).
+
+## Known limits
+
+- A BBS web terminal (fTelnet, a browser telnet page) on an iPad
+  decides for itself what a finger drag does. The ANetDRAW website's
+  web studio draws properly with a finger or Apple Pencil.
+
+---
+
 # ANetDRAW v0.3.0 — drawing-program update (December 2026)
 
 ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, Raspberry Pi and Windows).

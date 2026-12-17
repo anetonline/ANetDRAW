@@ -286,11 +286,15 @@ int main(int argc, char **argv) {
                 close(sv[0]);
                 if (chdir(sdir) != 0) _exit(98);
                 snprintf(sz, sizeof(sz), "%s", rz);
-                /* lsz lives next to lrz */
+                /* the sender lives next to the receiver: lrz -> lsz, or
+                 * rz -> sz where they're installed without the l (Debian) */
                 {
-                    char *slash = strrchr(sz, '/');
-                    if (slash) strcpy(slash + 1, "lsz");
-                    else strcpy(sz, "sz");
+                    char *base = strrchr(sz, '/');
+                    size_t bl;
+                    base = base ? base + 1 : sz;
+                    bl = strlen(base);
+                    if (bl >= 2 && strcmp(base + bl - 2, "rz") == 0) base[bl - 2] = 's';
+                    else strcpy(base, "lsz");
                 }
                 if (k == 1) execl(sz, sz, "-q", "-e", file, (char *)NULL);
                 else execl(sz, sz, "-q", file, (char *)NULL);

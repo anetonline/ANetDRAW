@@ -4,7 +4,7 @@
  * sniffing.
  *
  *   cc -O1 -g -fsanitize=address,undefined -o test_formats tests/test_formats.c \
- *      src/formats.c src/fileio.c src/canvas.c src/font8x16.c
+ *      src/formats.c src/fileio.c src/canvas.c src/font8x16.c -lm
  */
 #include "../include/formats.h"
 #include <stdio.h>
