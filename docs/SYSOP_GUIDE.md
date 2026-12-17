@@ -10,11 +10,13 @@ or `CHAIN.TXT`, like any OpenDoors door.
 |---|---|
 | Linux x86-64 (any distro) | `*_linux-x64-static.tar.gz` |
 | Raspberry Pi / ARM64 Linux | `*_linux-arm64-pi.tar.gz` |
+| FreeBSD amd64 | `*_freebsd-x64-static.tar.gz` |
 | Windows 64-bit | `*_win64.zip` |
 | Windows 32-bit | `*_win32.zip` |
 
-The Linux and Pi builds are statically linked: no shared libraries and
-no particular glibc. The Windows builds need only the standard system
+The Linux, Pi and FreeBSD builds are statically linked: no shared
+libraries and no particular glibc. The FreeBSD build was made and
+tested on FreeBSD 15.1 amd64. The Windows builds need only the standard system
 DLLs.
 
 Each archive has the program, `README.md`, `docs/`, `FILE_ID.DIZ`, and
@@ -27,7 +29,7 @@ it in the door's folder so the fonts land in `fonts/`.
 
 1. Unpack the archive into its own folder, e.g. `/sbbs/xtrn/anetdraw`,
    `/mystic/doors/anetdraw` or `C:\BBS\doors\anetdraw`.
-2. On Linux or Pi: `chmod +x anetdraw`.
+2. On Linux, Pi or FreeBSD: `chmod +x anetdraw`.
 3. Unzip the font pack in the same folder (optional, but the Text tool
    needs it).
 4. Add the door to your BBS (below). **Start it in the door's own

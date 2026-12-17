@@ -17,10 +17,14 @@ cmake --build build -j
 |---|---|
 | Linux x86-64, static | `cmake -S . -B build-static -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static` |
 | Raspberry Pi / ARM64, static | `cmake -S . -B build-pi -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake` |
+| FreeBSD amd64, static (built on FreeBSD) | `cmake -S . -B build-freebsd -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static` |
 | Windows 64-bit | `cmake -S . -B build-win -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-toolchain.cmake` |
 | Windows 32-bit | `cmake -S . -B build-win32 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686-toolchain.cmake` |
 
-Then `cmake --build <dir> -j` for each. The cross builds need
+Then `cmake --build <dir> -j` for each. The FreeBSD build is made on
+FreeBSD itself (`pkg install cmake`; the base system's clang does the
+rest). Run `strip build-freebsd/anetdraw` before packaging: FreeBSD's
+static libc brings its debug information along (7 MB instead of 1.6 MB). The cross builds need
 `aarch64-linux-gnu-gcc` and the `x86_64-w64-mingw32` /
 `i686-w64-mingw32` MinGW compilers.
 
@@ -52,7 +56,8 @@ python3 tests/phase8_formats.py build/anetdraw
 ...
 ```
 
-The ZMODEM tests need lrzsz (`lrz`, `lsz`):
+The ZMODEM tests need lrzsz (`lrz`, `lsz`; Debian names them `rz`, `sz`,
+and on FreeBSD it's `pkg install lrzsz`):
 
 ```
 python3 tests/phase6_zmodem.py build/anetdraw /path/to/lrz

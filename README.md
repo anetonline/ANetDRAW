@@ -8,7 +8,7 @@
 ANetDRAW is a full ANSI/ASCII art editor in the spirit of TheDraw,
 ACiDDraw, Moebius and PabloDraw. Callers draw right inside your BBS,
 with the mouse or the keyboard, and it runs just as well stand-alone on
-Windows, Linux and the Raspberry Pi, with no BBS at all.
+Windows, Linux, FreeBSD and the Raspberry Pi, with no BBS at all.
 
 - Website: <https://a-net-online.lol/ANetDRAW>
 - Source: <https://github.com/anetonline/ANetDRAW>
@@ -52,8 +52,8 @@ Version 0.3.0, beta.
 
 ## Quick start
 
-**On your own computer:** Windows, double-click `anetdraw.exe`. Linux
-or Pi, run `./anetdraw -L` in a terminal. See
+**On your own computer:** Windows, double-click `anetdraw.exe`. Linux,
+FreeBSD or Pi, run `./anetdraw -L` in a terminal. See
 [docs/STANDALONE.md](docs/STANDALONE.md).
 
 **On a BBS:** unpack into its own folder and add a door that starts in

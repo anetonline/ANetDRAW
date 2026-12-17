@@ -45,6 +45,7 @@ package_platform() {
 
 package_platform "linux-x64-static" "build-static" "anetdraw"     "tar.gz"
 package_platform "linux-arm64-pi"   "build-pi"     "anetdraw"     "tar.gz"
+package_platform "freebsd-x64-static" "build-freebsd" "anetdraw"  "tar.gz"
 package_platform "win64"            "build-win"    "anetdraw.exe" "zip"
 package_platform "win32"            "build-win32"  "anetdraw.exe" "zip"
 

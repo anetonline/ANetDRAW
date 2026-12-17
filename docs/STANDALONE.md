@@ -1,9 +1,10 @@
 # ANetDRAW on your own computer
 
 ANetDRAW isn't only a BBS door. It's a complete ANSI art editor you can
-run on your own Windows or Linux machine, with no BBS involved. Everything
-works: the tools, fonts, formats, image import and gallery. You also get
-a full file browser, since you're the sysop of your own machine.
+run on your own Windows, Linux or FreeBSD machine, with no BBS involved.
+Everything works: the tools, fonts, formats, image import and gallery.
+You also get a full file browser, since you're the sysop of your own
+machine.
 
 ## Windows
 
@@ -24,7 +25,7 @@ its own window (the same as `anetdraw.exe -L`).
 For a shortcut that opens a wide canvas, use for example
 `anetdraw.exe -L --width 132`.
 
-## Linux and Raspberry Pi
+## Linux, FreeBSD and Raspberry Pi
 
 Unpack the archive and run it in a terminal:
 
