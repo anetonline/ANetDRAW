@@ -149,8 +149,13 @@ def main():
     check(os.path.isfile(os.path.join(udir, "harbor_moon-2.ans")), "a second upload is kept as harbor_moon-2.ans: %r" % os.listdir(udir))
 
     # M for a caller: asks for the upload; Esc from the terminal cancels
+    # (since v0.3.0 M first asks: A turns the image into art, R loads a
+    # reference image to trace)
     d.send(ESC, 1.2)
     d.send(b"m", 1.5)
+    check(screen_has(d, "A Turn it into ANSI art") and screen_has(d, "R Reference image"),
+          "M asks: turn it into art, or a reference image")
+    d.send(b"a", 1.5)
     if "Save your drawing" in d.status():
         d.send(b"n", 1.5)
     d.send(ESC, 2.0)
@@ -163,6 +168,9 @@ def main():
     s = caller(binary, data, (1, "Sys Op", 250), "--sysop-level", "200")
     s.send(ESC, 1.2)
     s.send(b"m", 1.5)
+    s.send(b"a", 1.5)
+    if "Save your drawing" in s.status():
+        s.send(b"n", 1.5)
     check(screen_has(s, "Import an image") and screen_has(s, "moon.png"), "the sysop gets an image browser listing moon.png")
     rows = [s.row(y) for y in range(25)]
     t = next((i for i, r in enumerate(rows) if "moon.png" in r), 0)

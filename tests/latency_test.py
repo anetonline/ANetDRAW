@@ -8,6 +8,7 @@ Usage: tests/latency_test.py path/to/anetdraw
 """
 import os
 import select
+import subprocess
 import sys
 import time
 
@@ -17,8 +18,19 @@ from phase2_tools import Door  # noqa: E402
 
 
 def cpu_seconds(pid):
-    f = open("/proc/%d/stat" % pid).read().split(")")[1].split()
-    return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+    if os.path.exists("/proc/%d/stat" % pid):
+        f = open("/proc/%d/stat" % pid).read().split(")")[1].split()
+        return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+    # No /proc (FreeBSD, macOS): their ps gives CPU time to 1/100 s,
+    # as [[DD-]HH:]MM:SS.ss
+    t = subprocess.run(["ps", "-o", "time=", "-p", str(pid)],
+                       capture_output=True, text=True, check=True).stdout.strip()
+    secs = 0.0
+    for part in t.split("-")[-1].split(":"):
+        secs = secs * 60 + float(part)
+    if "-" in t:
+        secs += int(t.split("-")[0]) * 86400
+    return secs
 
 
 def main():
