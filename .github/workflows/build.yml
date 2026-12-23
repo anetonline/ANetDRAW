@@ -1,0 +1,63 @@
+name: Build and test
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  # The same tests on Linux, so a Mac-only failure stands out.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lrzsz && pip install pyte
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+      - name: Tests
+        run: bash util/ci_tests.sh build/anetdraw "$(command -v rz)" "$(command -v sz)"
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install lrzsz && python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install pyte
+      - name: Build (Apple silicon and Intel in one program)
+        run: |
+          cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build-macos -j4
+          strip build-macos/anetdraw
+          lipo -info build-macos/anetdraw
+          # Only the system's own libraries.
+          otool -L build-macos/anetdraw
+          if otool -L build-macos/anetdraw | tail -n +2 | grep -v '/usr/lib/'; then
+            echo "links a library outside /usr/lib"; exit 1
+          fi
+          # Not a developer certificate, but Apple silicon won't run it unsigned.
+          codesign --force --sign - build-macos/anetdraw
+          codesign --verify --strict --verbose build-macos/anetdraw
+      - name: Tests
+        run: |
+          PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          B=$(brew --prefix)/bin
+          bash util/ci_tests.sh build-macos/anetdraw "$B/lrz" "$B/lsz"
+      - name: The Intel half, under Rosetta
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "Rosetta is not installed on this runner: the Intel half was not run"; exit 0
+          fi
+          lipo build-macos/anetdraw -thin x86_64 -output "$RUNNER_TEMP/anetdraw-x86_64"
+          codesign --force --sign - "$RUNNER_TEMP/anetdraw-x86_64"
+          file "$RUNNER_TEMP/anetdraw-x86_64"
+          PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          python3 tests/phase1_session.py "$RUNNER_TEMP/anetdraw-x86_64"
+          python3 tests/phase4_files.py "$RUNNER_TEMP/anetdraw-x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anetdraw-${{ matrix.os }}
+          path: build-macos/anetdraw
+          if-no-files-found: error
