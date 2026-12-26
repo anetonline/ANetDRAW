@@ -5,9 +5,13 @@
 set -uo pipefail
 bin=$1 lrz=$2 lsz=$3
 failed=()
+# Each test gets 10 minutes, so a hang fails that test (and its log
+# shows) instead of holding the job. macOS has no timeout(1); perl's
+# alarm works on both.
+limit() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' 600 "$@"; }
 run() {   # run NAME COMMAND...
     echo "::group::$1"
-    if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; failed+=("$1"); fi
+    if limit "${@:2}"; then echo "PASS $1"; else echo "FAIL $1 (exit $?)"; failed+=("$1"); fi
     echo "::endgroup::"
 }
 for t in phase1_session phase2_tools phase3_pickers_undo phase4_files phase8_edit \

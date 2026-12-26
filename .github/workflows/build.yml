@@ -4,6 +4,7 @@ jobs:
   # The same tests on Linux, so a Mac-only failure stands out.
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       # A venv, as on the Macs: Ubuntu's own Python refuses a plain pip install.
@@ -23,6 +24,7 @@ jobs:
       matrix:
         os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:

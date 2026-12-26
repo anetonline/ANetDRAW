@@ -128,6 +128,29 @@ static int run(const char *rz, const char *dir, const AdZmFile *files, int n, Li
 }
 
 /* In the sent stream, 0xFF never appears and every CR is a hex header's CR LF. */
+/* The scripted receivers below write all their answers up front and
+   never read. Something has to take what the sender writes, or it blocks
+   once the socket buffer is full: about 8 KB on macOS, against some
+   200 KB on Linux. A child process reads it and throws it away (the
+   Link log keeps a copy). Stop it after closing the sender's end. */
+static pid_t drain_start(int sv[2]) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        char buf[4096];
+        close(sv[0]);
+        while (read(sv[1], buf, sizeof(buf)) > 0) {}
+        _exit(0);
+    }
+    return pid;
+}
+
+static void drain_stop(int sv[2], pid_t pid) {
+    int st;
+    close(sv[0]);
+    if (pid > 0) waitpid(pid, &st, 0);
+    close(sv[1]);
+}
+
 /* A receiver's hex header, as it would arrive on the line. */
 static size_t hex_header(unsigned char *out, int type, unsigned long pos, int xon) {
     static const char hexd[] = "0123456789abcdef";
@@ -164,6 +187,7 @@ static int count_zfin(const Link *l) {
    ZRINITs ahead of its ZFIN -- what a slow line delivers. Returns how
    many ZFINs the sender put out. */
 static int zfin_after_stale(int stale, int *rc_out) {
+    pid_t drain;
     unsigned char in[1024];
     size_t n = 0;
     int sv[2], i, done = 0, z;
@@ -177,6 +201,7 @@ static int zfin_after_stale(int stale, int *rc_out) {
     n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
     if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    drain = drain_start(sv);
     memset(&l, 0, sizeof(l));
     l.corrupt_at = -1;
     l.corrupt_in_at = -1;
@@ -186,8 +211,7 @@ static int zfin_after_stale(int stale, int *rc_out) {
     z = count_zfin(&l);
     if (*rc_out == AD_ZM_OK && !(l.nlog >= 2 && memcmp(l.log + l.nlog - 2, "OO", 2) == 0)) z = -2;
     free(l.log);
-    close(sv[0]);
-    close(sv[1]);
+    drain_stop(sv, drain);
     return z;
 }
 
@@ -195,6 +219,7 @@ static int zfin_after_stale(int stale, int *rc_out) {
    get a ZFILE again. Returns how many ZFILE headers went out (binary
    header with CRC-16: ZPAD ZDLE 'A' then the type, 4). */
 static int zfile_after_stale(int stale, int *rc_out) {
+    pid_t drain;
     unsigned char in[1024];
     size_t n = 0, k;
     int sv[2], i, done = 0, count = 0;
@@ -208,6 +233,7 @@ static int zfile_after_stale(int stale, int *rc_out) {
     n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
     if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    drain = drain_start(sv);
     memset(&l, 0, sizeof(l));
     l.corrupt_at = -1;
     l.corrupt_in_at = -1;
@@ -217,8 +243,7 @@ static int zfile_after_stale(int stale, int *rc_out) {
     for (k = 0; k + 3 <= l.nlog; k++)
         if (l.log[k] == 0x18 && l.log[k + 1] == 'A' && l.log[k + 2] == 4) count++;
     free(l.log);
-    close(sv[0]);
-    close(sv[1]);
+    drain_stop(sv, drain);
     return count;
 }
 
@@ -227,6 +252,7 @@ static int zfile_after_stale(int stale, int *rc_out) {
    error), then ZACKs for the rest of the stream, ZRINIT and ZFIN.
    positions[] gives the spots. Returns ad_zm_send()'s result. */
 static int resend_script(const unsigned long *positions, int npos) {
+    pid_t drain;
     static unsigned char data[5000], in[4096];
     size_t n = 0;
     int sv[2], i, done = 0, rc;
@@ -246,6 +272,7 @@ static int resend_script(const unsigned long *positions, int npos) {
     n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
     if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    drain = drain_start(sv);
     memset(&l, 0, sizeof(l));
     l.corrupt_at = -1;
     l.corrupt_in_at = -1;
@@ -253,8 +280,7 @@ static int resend_script(const unsigned long *positions, int npos) {
     io.ctx = &l; io.send = link_send; io.recv = link_recv; io.progress = NULL; io.log = NULL;
     rc = ad_zm_send(&io, &f, 1, &done);
     free(l.log);
-    close(sv[0]);
-    close(sv[1]);
+    drain_stop(sv, drain);
     return rc;
 }
 
@@ -291,6 +317,7 @@ int main(int argc, char **argv) {
     unsigned seed = 7;
 
     signal(SIGPIPE, SIG_IGN);
+    setvbuf(stdout, NULL, _IOLBF, 0);  /* a run killed by the time limit keeps its log */
     if (!mkdtemp(dir)) return 2;
     for (i = 0; i < (int)sizeof(every); i++) every[i] = (unsigned char)(i * 7 + i / 256);
     for (i = 0; i < (int)sizeof(zdles); i++) {
