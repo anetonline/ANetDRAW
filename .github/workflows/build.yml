@@ -37,7 +37,10 @@ jobs:
           lipo -info build-macos/anetdraw
           # Only the system's own libraries.
           otool -L build-macos/anetdraw
-          if otool -L build-macos/anetdraw | tail -n +2 | grep -v '/usr/lib/'; then
+          # Library lines are the indented ones; a universal program also
+          # prints an "(architecture ...):" header line for each half.
+          if otool -L build-macos/anetdraw | grep '^[[:space:]]' \
+              | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
             echo "links a library outside /usr/lib"; exit 1
           fi
           # Not a developer certificate, but Apple silicon won't run it unsigned.
