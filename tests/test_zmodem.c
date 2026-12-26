@@ -94,6 +94,23 @@ static unsigned char *slurp(const char *path, long *len) {
     return b;
 }
 
+/* Whether rz lists an option in its --help. lrzsz 0.13.1 (Homebrew's)
+   still has --errors in its option table but no code behind it, so it
+   prints usage and exits before any transfer; its help leaves it out. */
+static int rz_has_option(const char *rz, const char *opt) {
+    char cmd[700], line[256];
+    int found = 0;
+    FILE *p;
+    if (strchr(rz, '\'') || strlen(rz) > 600) return 0;
+    snprintf(cmd, sizeof(cmd), "'%s' --help 2>&1", rz);
+    p = popen(cmd, "r");
+    if (!p) return 0;
+    while (fgets(line, sizeof(line), p))
+        if (strstr(line, opt)) found = 1;
+    pclose(p);
+    return found;
+}
+
 /* Runs rz in dir on one end of a socketpair and sends files down the other. */
 static int run(const char *rz, const char *dir, const AdZmFile *files, int n, Link *l, int *done,
                const char *opt1, const char *opt2) {
@@ -379,9 +396,14 @@ int main(int argc, char **argv) {
         memset(&l, 0, sizeof(l));
         l.corrupt_at = -1;
         l.corrupt_in_at = -1;
-        rc = run(rz, dir4, &files[4], 1, &l, &done, "--errors", "20000");
-        CHECK(rc == AD_ZM_OK && same_file(dir4, &files[4]), "receiver-side CRC errors every 20000 bytes recovered (rc=%d)", rc);
-        free(l.log);
+        if (rz_has_option(rz, "--errors")) {
+            rc = run(rz, dir4, &files[4], 1, &l, &done, "--errors", "20000");
+            CHECK(rc == AD_ZM_OK && same_file(dir4, &files[4]),
+                  "receiver-side CRC errors every 20000 bytes recovered (rc=%d)", rc);
+            free(l.log);
+        } else {
+            printf("SKIP: this rz has no --errors (lrzsz 0.13), so no receiver-side CRC errors\n");
+        }
     }
 
     /* ZFIN on a slow line: old ZRINITs still queued ahead of the
