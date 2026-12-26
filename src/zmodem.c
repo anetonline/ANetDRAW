@@ -570,13 +570,20 @@ int ad_zm_send(const AdZmIo *io, const AdZmFile *files, int nfiles, int *files_d
         }
     }
 
-    /* ZFIN, the receiver's ZFIN, then "OO" (over and out) */
+    /* ZFIN, the receiver's ZFIN, then "OO" (over and out). A ZRINIT or
+       ZRPOS that comes first is an old one still on the line, not an
+       answer: sending ZFIN again for each makes the receiver answer each
+       ZFIN too, and on a slow line those answers arrive after we are back
+       in the editor, which takes them for typing. So listen past a few of
+       them, and send ZFIN again only when nothing useful comes back. */
     for (tries = 0; tries < 3; tries++) {
+        int stale = 0;
         memset(h, 0, sizeof(h));
         h[0] = ZFIN;
         send_hex_header(&z, h);
-        t = get_header(&z, 5000);
-        if (t == ZFIN || t == H_HANGUP || t == H_CANCEL) break;
+        do t = get_header(&z, 5000);
+        while ((t == ZRINIT || t == ZRPOS || t == ZACK) && ++stale <= 4);
+        if (t == ZFIN || t == H_HANGUP || t == H_CANCEL || z.dead) break;
     }
     if (t == ZFIN) {
         put_raw(&z, 'O');

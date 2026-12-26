@@ -4,6 +4,8 @@
  * value, ZDLE runs, CR, 0xFF, empty, multi-block), recovery from a line
  * error, the caller cancelling, and that the sent stream never holds a
  * telnet IAC (0xFF) or a CR that isn't part of a hex header's CR LF.
+ * A scripted receiver checks the end of a session on a slow line: old
+ * headers still queued ahead of the receiver's ZFIN get no extra ZFIN.
  *
  *   cc -O1 -g -fsanitize=address,undefined -o test_zmodem \
  *      tests/test_zmodem.c src/zmodem.c
@@ -126,6 +128,68 @@ static int run(const char *rz, const char *dir, const AdZmFile *files, int n, Li
 }
 
 /* In the sent stream, 0xFF never appears and every CR is a hex header's CR LF. */
+/* A receiver's hex header, as it would arrive on the line. */
+static size_t hex_header(unsigned char *out, int type, int xon) {
+    static const char hexd[] = "0123456789abcdef";
+    unsigned char h[5] = { (unsigned char)type, 0, 0, 0, 0 };
+    unsigned short crc = 0;
+    size_t n = 0;
+    int i, b;
+    out[n++] = '*'; out[n++] = '*'; out[n++] = 0x18; out[n++] = 'B';
+    for (i = 0; i < 5; i++) {
+        crc ^= (unsigned short)(h[i] << 8);
+        for (b = 0; b < 8; b++) crc = (unsigned short)((crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1);
+        out[n++] = (unsigned char)hexd[h[i] >> 4];
+        out[n++] = (unsigned char)hexd[h[i] & 15];
+    }
+    out[n++] = (unsigned char)hexd[(crc >> 12) & 15]; out[n++] = (unsigned char)hexd[(crc >> 8) & 15];
+    out[n++] = (unsigned char)hexd[(crc >> 4) & 15];  out[n++] = (unsigned char)hexd[crc & 15];
+    out[n++] = '\r'; out[n++] = '\n';
+    if (xon) out[n++] = 0x11;
+    return n;
+}
+
+static int count_zfin(const Link *l) {
+    static const unsigned char zfin[] = "**\x18" "B08";
+    size_t i;
+    int n = 0;
+    for (i = 0; i + 6 <= l->nlog; i++)
+        if (memcmp(l->log + i, zfin, 6) == 0) n++;
+    return n;
+}
+
+/* A scripted receiver whose answers all wait on the line already: the
+   usual ZRINIT, ZRPOS 0 and ZRINIT after ZEOF, then `stale` more old
+   ZRINITs ahead of its ZFIN -- what a slow line delivers. Returns how
+   many ZFINs the sender put out. */
+static int zfin_after_stale(int stale, int *rc_out) {
+    unsigned char in[1024];
+    size_t n = 0;
+    int sv[2], i, done = 0, z;
+    AdZmIo io;
+    Link l;
+    AdZmFile f = { "empty.ans", (const unsigned char *)"", 0, 0 };
+    n += hex_header(in + n, 1 /* ZRINIT */, 1);
+    n += hex_header(in + n, 9 /* ZRPOS 0 */, 1);
+    n += hex_header(in + n, 1, 1);
+    for (i = 0; i < stale; i++) n += hex_header(in + n, 1, 1);
+    n += hex_header(in + n, 8 /* ZFIN */, 0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    memset(&l, 0, sizeof(l));
+    l.corrupt_at = -1;
+    l.corrupt_in_at = -1;
+    l.fd = sv[0];
+    io.ctx = &l; io.send = link_send; io.recv = link_recv; io.progress = NULL; io.log = NULL;
+    *rc_out = ad_zm_send(&io, &f, 1, &done);
+    z = count_zfin(&l);
+    if (*rc_out == AD_ZM_OK && !(l.nlog >= 2 && memcmp(l.log + l.nlog - 2, "OO", 2) == 0)) z = -2;
+    free(l.log);
+    close(sv[0]);
+    close(sv[1]);
+    return z;
+}
+
 static int stream_is_telnet_safe(const Link *l) {
     size_t i;
     for (i = 0; i < l->nlog; i++) {
@@ -223,6 +287,19 @@ int main(int argc, char **argv) {
         rc = run(rz, dir4, &files[4], 1, &l, &done, "--errors", "20000");
         CHECK(rc == AD_ZM_OK && same_file(dir4, &files[4]), "receiver-side CRC errors every 20000 bytes recovered (rc=%d)", rc);
         free(l.log);
+    }
+
+    /* ZFIN on a slow line: old ZRINITs still queued ahead of the
+       receiver's ZFIN must not each get a ZFIN of their own -- the
+       receiver answers every one, and the answers that come late land
+       in the editor as typing. */
+    {
+        int zr, z = zfin_after_stale(2, &zr);
+        CHECK(zr == AD_ZM_OK && z == 1,
+              "stale ZRINITs before the receiver's ZFIN: one ZFIN, then OO (rc=%d, %d ZFIN)", zr, z);
+        z = zfin_after_stale(5, &zr);
+        CHECK(zr == AD_ZM_OK && z == 2,
+              "past 4 stale headers the sender sends ZFIN again (rc=%d, %d ZFIN)", zr, z);
     }
 
     /* no receiver: the caller presses Esc at a plain terminal */
