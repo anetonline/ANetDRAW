@@ -102,10 +102,11 @@ def main():
     check(row(after) == row(before) + 12, "wheel down scrolls 3 rows a notch: %r -> %r" % (before, after))
     d.send(b"\x1b[<64;10;10M" * 4, 1.0)
 
-    # ---- a report split across two packets still parses
+    # ---- a report split across two packets still parses, even when the
+    # second packet is slow to come (a jittery line, a loaded machine)
     d.goto(0, 15)
     d.sock.sendall(b"\x1b[<0;41;1")
-    time.sleep(0.02)
+    time.sleep(0.2)
     d.sock.sendall(b"7M" + release(40, 16))
     d.read(1.0)
     check(d.ch(40, 16) == "░", "split mouse report still parsed: %r" % d.ch(40, 16))
