@@ -6,13 +6,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y lrzsz && pip install pyte
+      # A venv, as on the Macs: Ubuntu's own Python refuses a plain pip install.
+      - run: sudo apt-get update && sudo apt-get install -y lrzsz && python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install pyte
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j4
       - name: Tests
-        run: bash util/ci_tests.sh build/anetdraw "$(command -v rz)" "$(command -v sz)"
+        run: |
+          PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          bash util/ci_tests.sh build/anetdraw "$(command -v rz)" "$(command -v sz)"
 
   macos:
     strategy:
