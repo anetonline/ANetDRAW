@@ -2735,8 +2735,9 @@ static int sauce_dialog(AdEditor *e, int local) {
                     "Saved inside the .ans file; viewers show it.");
     if (r < 0) return 0;
     if (r == 1) {
-        if (strcmp(t, e->sauce.title) || strcmp(a, e->sauce.author) || strcmp(g, e->sauce.group))
+        if (strcmp(t, e->sauce.title) || strcmp(a, e->sauce.author) || strcmp(g, e->sauce.group)) {
             e->dirty = 1; e->edits++;
+        }
         snprintf(e->sauce.title, sizeof(e->sauce.title), "%s", t);
         snprintf(e->sauce.author, sizeof(e->sauce.author), "%s", a);
         snprintf(e->sauce.group, sizeof(e->sauce.group), "%s", g);
@@ -2828,8 +2829,9 @@ static int do_publish(AdEditor *e, int local) {
                     "Everyone on the BBS can view and download it.");
     if (r < 0) return 0;
     if (r == 0) return 1;
-    if (strcmp(t, e->sauce.title) || strcmp(a, e->sauce.author) || strcmp(g, e->sauce.group))
+    if (strcmp(t, e->sauce.title) || strcmp(a, e->sauce.author) || strcmp(g, e->sauce.group)) {
         e->dirty = 1; e->edits++;
+    }
     snprintf(e->sauce.title, sizeof(e->sauce.title), "%s", t);
     snprintf(e->sauce.author, sizeof(e->sauce.author), "%s", a);
     snprintf(e->sauce.group, sizeof(e->sauce.group), "%s", g);
