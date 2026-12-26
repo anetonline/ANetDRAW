@@ -129,9 +129,10 @@ static int run(const char *rz, const char *dir, const AdZmFile *files, int n, Li
 
 /* In the sent stream, 0xFF never appears and every CR is a hex header's CR LF. */
 /* A receiver's hex header, as it would arrive on the line. */
-static size_t hex_header(unsigned char *out, int type, int xon) {
+static size_t hex_header(unsigned char *out, int type, unsigned long pos, int xon) {
     static const char hexd[] = "0123456789abcdef";
-    unsigned char h[5] = { (unsigned char)type, 0, 0, 0, 0 };
+    unsigned char h[5] = { (unsigned char)type, (unsigned char)(pos & 0xff), (unsigned char)(pos >> 8 & 0xff),
+                           (unsigned char)(pos >> 16 & 0xff), (unsigned char)(pos >> 24 & 0xff) };
     unsigned short crc = 0;
     size_t n = 0;
     int i, b;
@@ -169,11 +170,11 @@ static int zfin_after_stale(int stale, int *rc_out) {
     AdZmIo io;
     Link l;
     AdZmFile f = { "empty.ans", (const unsigned char *)"", 0, 0 };
-    n += hex_header(in + n, 1 /* ZRINIT */, 1);
-    n += hex_header(in + n, 9 /* ZRPOS 0 */, 1);
-    n += hex_header(in + n, 1, 1);
-    for (i = 0; i < stale; i++) n += hex_header(in + n, 1, 1);
-    n += hex_header(in + n, 8 /* ZFIN */, 0);
+    n += hex_header(in + n, 1 /* ZRINIT */, 0, 1);
+    n += hex_header(in + n, 9 /* ZRPOS 0 */, 0, 1);
+    n += hex_header(in + n, 1, 0, 1);
+    for (i = 0; i < stale; i++) n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
     if (write(sv[1], in, n) != (ssize_t)n) return -1;
     memset(&l, 0, sizeof(l));
@@ -188,6 +189,73 @@ static int zfin_after_stale(int stale, int *rc_out) {
     close(sv[0]);
     close(sv[1]);
     return z;
+}
+
+/* Old ZRINITs ahead of the ZRPOS that answers our ZFILE must not each
+   get a ZFILE again. Returns how many ZFILE headers went out (binary
+   header with CRC-16: ZPAD ZDLE 'A' then the type, 4). */
+static int zfile_after_stale(int stale, int *rc_out) {
+    unsigned char in[1024];
+    size_t n = 0, k;
+    int sv[2], i, done = 0, count = 0;
+    AdZmIo io;
+    Link l;
+    AdZmFile f = { "one.ans", (const unsigned char *)"Hi\r\n", 4, 0 };
+    n += hex_header(in + n, 1 /* ZRINIT */, 0, 1);
+    for (i = 0; i < stale; i++) n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 9 /* ZRPOS 0 */, 0, 1);
+    n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    memset(&l, 0, sizeof(l));
+    l.corrupt_at = -1;
+    l.corrupt_in_at = -1;
+    l.fd = sv[0];
+    io.ctx = &l; io.send = link_send; io.recv = link_recv; io.progress = NULL; io.log = NULL;
+    *rc_out = ad_zm_send(&io, &f, 1, &done);
+    for (k = 0; k + 3 <= l.nlog; k++)
+        if (l.log[k] == 0x18 && l.log[k + 1] == 'A' && l.log[k + 2] == 4) count++;
+    free(l.log);
+    close(sv[0]);
+    close(sv[1]);
+    return count;
+}
+
+/* A scripted receiver that asks for resends: after ZRINIT and ZRPOS 0
+   it sends each of `npos` ZRPOS positions twice (as rz does after a CRC
+   error), then ZACKs for the rest of the stream, ZRINIT and ZFIN.
+   positions[] gives the spots. Returns ad_zm_send()'s result. */
+static int resend_script(const unsigned long *positions, int npos) {
+    static unsigned char data[5000], in[4096];
+    size_t n = 0;
+    int sv[2], i, done = 0, rc;
+    AdZmIo io;
+    Link l;
+    AdZmFile f;
+    for (i = 0; i < (int)sizeof(data); i++) data[i] = (unsigned char)('A' + i % 26);
+    f.name = "resend.bin"; f.data = data; f.len = (long)sizeof(data); f.mtime = 0;
+    n += hex_header(in + n, 1 /* ZRINIT */, 0, 1);
+    n += hex_header(in + n, 9 /* ZRPOS */, 0, 1);
+    for (i = 0; i < npos; i++) {
+        n += hex_header(in + n, 9, positions[i], 1);
+        n += hex_header(in + n, 9, positions[i], 1);
+    }
+    for (i = 0; i < 8; i++) n += hex_header(in + n, 3 /* ZACK */, 0, 0);
+    n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    memset(&l, 0, sizeof(l));
+    l.corrupt_at = -1;
+    l.corrupt_in_at = -1;
+    l.fd = sv[0];
+    io.ctx = &l; io.send = link_send; io.recv = link_recv; io.progress = NULL; io.log = NULL;
+    rc = ad_zm_send(&io, &f, 1, &done);
+    free(l.log);
+    close(sv[0]);
+    close(sv[1]);
+    return rc;
 }
 
 static int stream_is_telnet_safe(const Link *l) {
@@ -300,6 +368,26 @@ int main(int argc, char **argv) {
         z = zfin_after_stale(5, &zr);
         CHECK(zr == AD_ZM_OK && z == 2,
               "past 4 stale headers the sender sends ZFIN again (rc=%d, %d ZFIN)", zr, z);
+    }
+
+    /* the same on the way in: old ZRINITs queued ahead of the answer to
+       ZFILE. Resending ZFILE for each made a batch's duplicates grow file
+       by file on a slow line until the receiver gave up. */
+    {
+        int zr, z = zfile_after_stale(3, &zr);
+        CHECK(zr == AD_ZM_OK && z == 1, "stale ZRINITs before the answer to ZFILE: ZFILE sent once (rc=%d, %d ZFILE)", zr, z);
+    }
+
+    /* resends on a noisy line: errors count only while nothing gets
+       further (Synchronet's rule), and going back and forth is no progress */
+    {
+        unsigned long fwd[12], back[12];
+        int zr;
+        for (i = 0; i < 12; i++) { fwd[i] = 300 + 300 * (unsigned long)i; back[i] = i % 2 ? 2000 : 1000; }
+        zr = resend_script(fwd, 12);
+        CHECK(zr == AD_ZM_OK, "24 resends that keep getting further still finish (rc=%d)", zr);
+        zr = resend_script(back, 12);
+        CHECK(zr == AD_ZM_FAILED, "resends going back and forth give up (rc=%d)", zr);
     }
 
     /* no receiver: the caller presses Esc at a plain terminal */
