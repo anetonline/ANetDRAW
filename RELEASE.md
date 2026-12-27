@@ -1,3 +1,55 @@
+# ANetDRAW v0.3.2 — ZMODEM and mouse fixes, and a macOS build (December 2026)
+
+ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, FreeBSD, Raspberry Pi, macOS and Windows).
+
+## New since v0.3.1
+
+- **macOS build.** `*_macos-universal.tar.gz` holds one program that runs
+  natively on Apple silicon and Intel Macs. It's built for macOS 11 and
+  later, uses only macOS's own system libraries and is ad-hoc signed.
+  It's tested on macOS 15 and macOS 26 (the Intel half through Rosetta);
+  older macOS versions haven't been tried.
+
+## Fixed
+
+- **ZMODEM download: nothing typed into the drawing afterwards.** On a
+  slow or busy line the end of a download could send several closing
+  messages. The caller's terminal answered each one, and the later
+  answers were typed onto the canvas as stray characters. ANetDRAW now
+  sends one per answer and waits out any late, out-of-date replies.
+- **ZMODEM: no runaway resends on a slow or noisy line.** When the
+  terminal asked for a resend, or answered late, ANetDRAW could resend
+  the file header again and again, each round making more traffic, and
+  on a long transfer the error count never reset. Late replies are now
+  ignored, and the error count only resets once the transfer gets
+  further than it has been, so a transfer either finishes or gives up
+  cleanly.
+- **Mouse: no stray characters from a slow line.** If a mouse report
+  arrived in two pieces with a pause in between, the second piece was
+  typed onto the canvas. ANetDRAW now waits longer for the rest of a
+  report once it has started.
+- Opening the SAUCE dialog or "Publish to the gallery" and leaving the
+  title, author and group as they were no longer counts as a change, so
+  it can't make a recovery copy of a drawing you chose not to save.
+
+## For people building from source
+
+- GitHub CI now builds and tests Linux and macOS (Apple silicon and
+  Intel) on every push; see `docs/BUILDING.md` for the macOS build line.
+- `util/ci_tests.sh` runs every end-to-end and C unit test with a time
+  limit per test. The ZMODEM test skips its receiver-side CRC check
+  when the installed `rz` has no `--errors` option (Homebrew's lrzsz
+  0.13).
+
+## Known limits
+
+- A BBS web terminal (fTelnet, a browser telnet page) on an iPad
+  decides for itself what a finger drag does. The ANetDRAW website's
+  web studio draws properly with a finger or Apple Pencil.
+- There is no FreeBSD ARM build yet.
+
+---
+
 # ANetDRAW v0.3.1 — Windows mouse fix and a FreeBSD build (December 2026)
 
 ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, FreeBSD, Raspberry Pi and Windows).

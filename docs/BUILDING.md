@@ -47,7 +47,7 @@ OpenDoors refuses to run. Local mode opens ANetDRAW's own window
 
 ```
 python3 util/make_fontpack.py path/to/tdf-collection.zip   # once: build-fonts/fonts
-util/make_release.sh anetdraw_v0.3.1
+util/make_release.sh anetdraw_v0.3.2
 ```
 
 This makes one archive per built target under `release/<name>/`, each
