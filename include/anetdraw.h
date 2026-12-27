@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define AD_VERSION "0.3.1"
+#define AD_VERSION "0.3.2"
 
 /* Screen size limits. 80 columns minimum: the status bar is laid out
    for it. The maximum covers a maximized local window on a big monitor. */
