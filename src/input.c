@@ -18,6 +18,11 @@ void ad_input_note_resize(void) { g_resized = 1; }
 /* A mouse report arrives as one burst, so its bytes follow the ESC
    almost instantly; a person pressing Esc then '[' can't be this fast. */
 #define MOUSE_BYTE_MS 60
+/* Once ESC '[' and one more byte are in, no person is typing: it is a
+   terminal's report, and on a slow or jittery line its tail can come in
+   a later packet. Give that tail longer, or the report is dropped and
+   its last bytes ("7M") are typed into the drawing. */
+#define SEQ_REST_MS 400
 
 /* Previous raw character, so a CR LF pair (some telnet clients send
    Enter that way) counts as one Enter, not two. */
@@ -205,7 +210,7 @@ static int try_escape(AdKey *k) {
 
     /* CSI: parameters, then one final byte */
     for (;;) {
-        c = next_char(MOUSE_BYTE_MS, &other);
+        c = next_char(n >= 2 ? SEQ_REST_MS : MOUSE_BYTE_MS, &other);
         if (c == -1) {
             if (n == 1) { requeue_chars(got, n, NULL); return 0; }    /* Esc then '[' typed */
             *k = blank_key();                /* a sequence cut short: drop it */

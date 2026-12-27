@@ -4,6 +4,8 @@
  * value, ZDLE runs, CR, 0xFF, empty, multi-block), recovery from a line
  * error, the caller cancelling, and that the sent stream never holds a
  * telnet IAC (0xFF) or a CR that isn't part of a hex header's CR LF.
+ * A scripted receiver checks the end of a session on a slow line: old
+ * headers still queued ahead of the receiver's ZFIN get no extra ZFIN.
  *
  *   cc -O1 -g -fsanitize=address,undefined -o test_zmodem \
  *      tests/test_zmodem.c src/zmodem.c
@@ -92,6 +94,23 @@ static unsigned char *slurp(const char *path, long *len) {
     return b;
 }
 
+/* Whether rz lists an option in its --help. lrzsz 0.13.1 (Homebrew's)
+   still has --errors in its option table but no code behind it, so it
+   prints usage and exits before any transfer; its help leaves it out. */
+static int rz_has_option(const char *rz, const char *opt) {
+    char cmd[700], line[256];
+    int found = 0;
+    FILE *p;
+    if (strchr(rz, '\'') || strlen(rz) > 600) return 0;
+    snprintf(cmd, sizeof(cmd), "'%s' --help 2>&1", rz);
+    p = popen(cmd, "r");
+    if (!p) return 0;
+    while (fgets(line, sizeof(line), p))
+        if (strstr(line, opt)) found = 1;
+    pclose(p);
+    return found;
+}
+
 /* Runs rz in dir on one end of a socketpair and sends files down the other. */
 static int run(const char *rz, const char *dir, const AdZmFile *files, int n, Link *l, int *done,
                const char *opt1, const char *opt2) {
@@ -126,6 +145,162 @@ static int run(const char *rz, const char *dir, const AdZmFile *files, int n, Li
 }
 
 /* In the sent stream, 0xFF never appears and every CR is a hex header's CR LF. */
+/* The scripted receivers below write all their answers up front and
+   never read. Something has to take what the sender writes, or it blocks
+   once the socket buffer is full: about 8 KB on macOS, against some
+   200 KB on Linux. A child process reads it and throws it away (the
+   Link log keeps a copy). Stop it after closing the sender's end. */
+static pid_t drain_start(int sv[2]) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        char buf[4096];
+        close(sv[0]);
+        while (read(sv[1], buf, sizeof(buf)) > 0) {}
+        _exit(0);
+    }
+    return pid;
+}
+
+static void drain_stop(int sv[2], pid_t pid) {
+    int st;
+    close(sv[0]);
+    if (pid > 0) waitpid(pid, &st, 0);
+    close(sv[1]);
+}
+
+/* A receiver's hex header, as it would arrive on the line. */
+static size_t hex_header(unsigned char *out, int type, unsigned long pos, int xon) {
+    static const char hexd[] = "0123456789abcdef";
+    unsigned char h[5] = { (unsigned char)type, (unsigned char)(pos & 0xff), (unsigned char)(pos >> 8 & 0xff),
+                           (unsigned char)(pos >> 16 & 0xff), (unsigned char)(pos >> 24 & 0xff) };
+    unsigned short crc = 0;
+    size_t n = 0;
+    int i, b;
+    out[n++] = '*'; out[n++] = '*'; out[n++] = 0x18; out[n++] = 'B';
+    for (i = 0; i < 5; i++) {
+        crc ^= (unsigned short)(h[i] << 8);
+        for (b = 0; b < 8; b++) crc = (unsigned short)((crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1);
+        out[n++] = (unsigned char)hexd[h[i] >> 4];
+        out[n++] = (unsigned char)hexd[h[i] & 15];
+    }
+    out[n++] = (unsigned char)hexd[(crc >> 12) & 15]; out[n++] = (unsigned char)hexd[(crc >> 8) & 15];
+    out[n++] = (unsigned char)hexd[(crc >> 4) & 15];  out[n++] = (unsigned char)hexd[crc & 15];
+    out[n++] = '\r'; out[n++] = '\n';
+    if (xon) out[n++] = 0x11;
+    return n;
+}
+
+static int count_zfin(const Link *l) {
+    static const unsigned char zfin[] = "**\x18" "B08";
+    size_t i;
+    int n = 0;
+    for (i = 0; i + 6 <= l->nlog; i++)
+        if (memcmp(l->log + i, zfin, 6) == 0) n++;
+    return n;
+}
+
+/* A scripted receiver whose answers all wait on the line already: the
+   usual ZRINIT, ZRPOS 0 and ZRINIT after ZEOF, then `stale` more old
+   ZRINITs ahead of its ZFIN -- what a slow line delivers. Returns how
+   many ZFINs the sender put out. */
+static int zfin_after_stale(int stale, int *rc_out) {
+    pid_t drain;
+    unsigned char in[1024];
+    size_t n = 0;
+    int sv[2], i, done = 0, z;
+    AdZmIo io;
+    Link l;
+    AdZmFile f = { "empty.ans", (const unsigned char *)"", 0, 0 };
+    n += hex_header(in + n, 1 /* ZRINIT */, 0, 1);
+    n += hex_header(in + n, 9 /* ZRPOS 0 */, 0, 1);
+    n += hex_header(in + n, 1, 0, 1);
+    for (i = 0; i < stale; i++) n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    drain = drain_start(sv);
+    memset(&l, 0, sizeof(l));
+    l.corrupt_at = -1;
+    l.corrupt_in_at = -1;
+    l.fd = sv[0];
+    io.ctx = &l; io.send = link_send; io.recv = link_recv; io.progress = NULL; io.log = NULL;
+    *rc_out = ad_zm_send(&io, &f, 1, &done);
+    z = count_zfin(&l);
+    if (*rc_out == AD_ZM_OK && !(l.nlog >= 2 && memcmp(l.log + l.nlog - 2, "OO", 2) == 0)) z = -2;
+    free(l.log);
+    drain_stop(sv, drain);
+    return z;
+}
+
+/* Old ZRINITs ahead of the ZRPOS that answers our ZFILE must not each
+   get a ZFILE again. Returns how many ZFILE headers went out (binary
+   header with CRC-16: ZPAD ZDLE 'A' then the type, 4). */
+static int zfile_after_stale(int stale, int *rc_out) {
+    pid_t drain;
+    unsigned char in[1024];
+    size_t n = 0, k;
+    int sv[2], i, done = 0, count = 0;
+    AdZmIo io;
+    Link l;
+    AdZmFile f = { "one.ans", (const unsigned char *)"Hi\r\n", 4, 0 };
+    n += hex_header(in + n, 1 /* ZRINIT */, 0, 1);
+    for (i = 0; i < stale; i++) n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 9 /* ZRPOS 0 */, 0, 1);
+    n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    drain = drain_start(sv);
+    memset(&l, 0, sizeof(l));
+    l.corrupt_at = -1;
+    l.corrupt_in_at = -1;
+    l.fd = sv[0];
+    io.ctx = &l; io.send = link_send; io.recv = link_recv; io.progress = NULL; io.log = NULL;
+    *rc_out = ad_zm_send(&io, &f, 1, &done);
+    for (k = 0; k + 3 <= l.nlog; k++)
+        if (l.log[k] == 0x18 && l.log[k + 1] == 'A' && l.log[k + 2] == 4) count++;
+    free(l.log);
+    drain_stop(sv, drain);
+    return count;
+}
+
+/* A scripted receiver that asks for resends: after ZRINIT and ZRPOS 0
+   it sends each of `npos` ZRPOS positions twice (as rz does after a CRC
+   error), then ZACKs for the rest of the stream, ZRINIT and ZFIN.
+   positions[] gives the spots. Returns ad_zm_send()'s result. */
+static int resend_script(const unsigned long *positions, int npos) {
+    pid_t drain;
+    static unsigned char data[5000], in[4096];
+    size_t n = 0;
+    int sv[2], i, done = 0, rc;
+    AdZmIo io;
+    Link l;
+    AdZmFile f;
+    for (i = 0; i < (int)sizeof(data); i++) data[i] = (unsigned char)('A' + i % 26);
+    f.name = "resend.bin"; f.data = data; f.len = (long)sizeof(data); f.mtime = 0;
+    n += hex_header(in + n, 1 /* ZRINIT */, 0, 1);
+    n += hex_header(in + n, 9 /* ZRPOS */, 0, 1);
+    for (i = 0; i < npos; i++) {
+        n += hex_header(in + n, 9, positions[i], 1);
+        n += hex_header(in + n, 9, positions[i], 1);
+    }
+    for (i = 0; i < 8; i++) n += hex_header(in + n, 3 /* ZACK */, 0, 0);
+    n += hex_header(in + n, 1, 0, 1);
+    n += hex_header(in + n, 8 /* ZFIN */, 0, 0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    if (write(sv[1], in, n) != (ssize_t)n) return -1;
+    drain = drain_start(sv);
+    memset(&l, 0, sizeof(l));
+    l.corrupt_at = -1;
+    l.corrupt_in_at = -1;
+    l.fd = sv[0];
+    io.ctx = &l; io.send = link_send; io.recv = link_recv; io.progress = NULL; io.log = NULL;
+    rc = ad_zm_send(&io, &f, 1, &done);
+    free(l.log);
+    drain_stop(sv, drain);
+    return rc;
+}
+
 static int stream_is_telnet_safe(const Link *l) {
     size_t i;
     for (i = 0; i < l->nlog; i++) {
@@ -159,6 +334,7 @@ int main(int argc, char **argv) {
     unsigned seed = 7;
 
     signal(SIGPIPE, SIG_IGN);
+    setvbuf(stdout, NULL, _IOLBF, 0);  /* a run killed by the time limit keeps its log */
     if (!mkdtemp(dir)) return 2;
     for (i = 0; i < (int)sizeof(every); i++) every[i] = (unsigned char)(i * 7 + i / 256);
     for (i = 0; i < (int)sizeof(zdles); i++) {
@@ -220,9 +396,47 @@ int main(int argc, char **argv) {
         memset(&l, 0, sizeof(l));
         l.corrupt_at = -1;
         l.corrupt_in_at = -1;
-        rc = run(rz, dir4, &files[4], 1, &l, &done, "--errors", "20000");
-        CHECK(rc == AD_ZM_OK && same_file(dir4, &files[4]), "receiver-side CRC errors every 20000 bytes recovered (rc=%d)", rc);
-        free(l.log);
+        if (rz_has_option(rz, "--errors")) {
+            rc = run(rz, dir4, &files[4], 1, &l, &done, "--errors", "20000");
+            CHECK(rc == AD_ZM_OK && same_file(dir4, &files[4]),
+                  "receiver-side CRC errors every 20000 bytes recovered (rc=%d)", rc);
+            free(l.log);
+        } else {
+            printf("SKIP: this rz has no --errors (lrzsz 0.13), so no receiver-side CRC errors\n");
+        }
+    }
+
+    /* ZFIN on a slow line: old ZRINITs still queued ahead of the
+       receiver's ZFIN must not each get a ZFIN of their own -- the
+       receiver answers every one, and the answers that come late land
+       in the editor as typing. */
+    {
+        int zr, z = zfin_after_stale(2, &zr);
+        CHECK(zr == AD_ZM_OK && z == 1,
+              "stale ZRINITs before the receiver's ZFIN: one ZFIN, then OO (rc=%d, %d ZFIN)", zr, z);
+        z = zfin_after_stale(5, &zr);
+        CHECK(zr == AD_ZM_OK && z == 2,
+              "past 4 stale headers the sender sends ZFIN again (rc=%d, %d ZFIN)", zr, z);
+    }
+
+    /* the same on the way in: old ZRINITs queued ahead of the answer to
+       ZFILE. Resending ZFILE for each made a batch's duplicates grow file
+       by file on a slow line until the receiver gave up. */
+    {
+        int zr, z = zfile_after_stale(3, &zr);
+        CHECK(zr == AD_ZM_OK && z == 1, "stale ZRINITs before the answer to ZFILE: ZFILE sent once (rc=%d, %d ZFILE)", zr, z);
+    }
+
+    /* resends on a noisy line: errors count only while nothing gets
+       further (Synchronet's rule), and going back and forth is no progress */
+    {
+        unsigned long fwd[12], back[12];
+        int zr;
+        for (i = 0; i < 12; i++) { fwd[i] = 300 + 300 * (unsigned long)i; back[i] = i % 2 ? 2000 : 1000; }
+        zr = resend_script(fwd, 12);
+        CHECK(zr == AD_ZM_OK, "24 resends that keep getting further still finish (rc=%d)", zr);
+        zr = resend_script(back, 12);
+        CHECK(zr == AD_ZM_FAILED, "resends going back and forth give up (rc=%d)", zr);
     }
 
     /* no receiver: the caller presses Esc at a plain terminal */

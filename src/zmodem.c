@@ -395,10 +395,28 @@ static int fail_code(Zm *z, int h) {
 
 /* Streams one file from pos. Returns AD_ZM_OK once the receiver takes the
    ZEOF (by asking for the next file), or an error code. */
+/* A ZRPOS from the receiver: resend from where it asks. The error count
+   is of errors in a row, as in Synchronet's sender: a ZRPOS past the
+   furthest one so far means the file got further, so the count starts
+   again. A receiver that injects errors (or a noisy line) can send
+   several ZRPOS for one spot, and a long file meets many spots; only no
+   progress should use up MAX_ERRORS. Only a new furthest point counts as
+   progress, so a receiver going back and forth can't keep the door busy
+   for ever. */
+static unsigned long resend_from(Zm *z, int *errors, unsigned long *furthest) {
+    unsigned long pos = get_pos(z->hdr);
+    if (pos > *furthest) {
+        *furthest = pos;
+        *errors = 0;
+    }
+    ++*errors;
+    return pos;
+}
+
 static int send_data(Zm *z, const AdZmFile *f, unsigned long pos) {
     unsigned char h[5];
     int errors = 0;
-    unsigned long since_ack = 0;
+    unsigned long since_ack = 0, furthest = pos;
     unsigned long len = (unsigned long)f->len;
 
 restart:
@@ -424,7 +442,7 @@ restart:
             for (;;) {
                 t = get_header(z, WAIT_MS);
                 if (t == ZACK) { since_ack = 0; break; }
-                if (t == ZRPOS) { pos = get_pos(z->hdr); errors++; goto restart; }
+                if (t == ZRPOS) { pos = resend_from(z, &errors, &furthest); goto restart; }
                 if (t == H_CANCEL || t == H_HANGUP || z->dead) return fail_code(z, t);
                 if (t == H_TIMEOUT || ++errors > MAX_ERRORS) return AD_ZM_FAILED;
             }
@@ -438,8 +456,7 @@ restart:
                 flush(z);
                 t = get_header(z, 2000);
                 if (t == ZRPOS) {
-                    pos = get_pos(z->hdr);
-                    errors++;
+                    pos = resend_from(z, &errors, &furthest);
                     goto restart;
                 }
                 if (t == H_CANCEL || t == H_HANGUP) return fail_code(z, t);
@@ -462,7 +479,7 @@ restart:
             break;
         }
         if (t == ZRINIT) return AD_ZM_OK;
-        if (t == ZRPOS) { pos = get_pos(z->hdr); errors++; goto restart; }
+        if (t == ZRPOS) { pos = resend_from(z, &errors, &furthest); goto restart; }
         if (t == ZSKIP) return AD_ZM_SKIPPED;
         if (t == H_CANCEL || t == H_HANGUP || z->dead) return fail_code(z, t);
         if (t == ZFERR || t == ZABORT || t == ZFIN) return AD_ZM_FAILED;
@@ -484,7 +501,7 @@ static int send_file(Zm *z, const AdZmFile *f, int files_left, long bytes_left) 
     if (n < 0) n = 0;
 
     for (;;) {
-        int t, quiet = 0;
+        int t, quiet = 0, stale = 0;
         memset(h, 0, sizeof(h));
         h[0] = ZFILE;
         h[4] = ZCBIN;  /* ZF0 */
@@ -498,6 +515,13 @@ static int send_file(Zm *z, const AdZmFile *f, int files_left, long bytes_left) 
                only queues up stale frames, so just keep waiting, up to
                two minutes. */
             if (t == H_TIMEOUT && ++quiet < 12) continue;
+            /* A ZRINIT here is usually an old one still on the line (the
+               answer to the last file's ZEOF, or to our ZRQINIT), and a
+               ZACK a late ack, not answers to this ZFILE. Sending ZFILE
+               again for each makes the receiver answer each one, and on
+               a slow line the extra answers multiply file by file until
+               it gives up. Synchronet's sender listens past them too. */
+            if ((t == ZACK || t == ZRINIT) && ++stale <= 6) continue;
             if (t == ZCRC) {  /* the receiver wants the file's CRC (to resume) */
                 unsigned long crc = 0xffffffffUL;
                 long i;
@@ -570,13 +594,20 @@ int ad_zm_send(const AdZmIo *io, const AdZmFile *files, int nfiles, int *files_d
         }
     }
 
-    /* ZFIN, the receiver's ZFIN, then "OO" (over and out) */
+    /* ZFIN, the receiver's ZFIN, then "OO" (over and out). A ZRINIT or
+       ZRPOS that comes first is an old one still on the line, not an
+       answer: sending ZFIN again for each makes the receiver answer each
+       ZFIN too, and on a slow line those answers arrive after we are back
+       in the editor, which takes them for typing. So listen past a few of
+       them, and send ZFIN again only when nothing useful comes back. */
     for (tries = 0; tries < 3; tries++) {
+        int stale = 0;
         memset(h, 0, sizeof(h));
         h[0] = ZFIN;
         send_hex_header(&z, h);
-        t = get_header(&z, 5000);
-        if (t == ZFIN || t == H_HANGUP || t == H_CANCEL) break;
+        do t = get_header(&z, 5000);
+        while ((t == ZRINIT || t == ZRPOS || t == ZACK) && ++stale <= 4);
+        if (t == ZFIN || t == H_HANGUP || t == H_CANCEL || z.dead) break;
     }
     if (t == ZFIN) {
         put_raw(&z, 'O');
