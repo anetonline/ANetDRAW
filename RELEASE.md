@@ -1,3 +1,16 @@
+# ANetDRAW v0.3.4 — an empty row stays put (December 2026)
+
+ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, FreeBSD, Raspberry Pi, macOS and Windows).
+
+## Fixed
+
+- **A drawing could move up by a row.** When a row filled the whole width and
+  the row under it was completely empty, the empty row was gone after saving
+  the drawing and opening it again, and everything below moved up. This was so
+  in ANSI, ASCII, PCBoard, pipe-code and Ctrl-A files, in older versions too.
+
+To update, replace the program and keep the `anetdraw_data` folder.
+
 # ANetDRAW v0.3.3 — a much faster door (December 2026)
 
 ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, FreeBSD, Raspberry Pi, macOS and Windows).

@@ -119,7 +119,7 @@ void ad_sauce_fill(unsigned char rec[128], const AdSauce *meta, size_t art_len,
 
 size_t ad_ans_encode(const AdCanvas *c, const AdSauce *meta, unsigned char **out) {
     Buf b = { NULL, 0, 0, 0 };
-    int x, y, rows, w = c->w;
+    int x, y, rows, w = c->w, prev = -1;
     int cur_fg = 7, cur_bg = 0, cur_bold = 0, cur_blink = 0;
     size_t art_len;
     unsigned char rec[128];
@@ -137,6 +137,10 @@ size_t ad_ans_encode(const AdCanvas *c, const AdSauce *meta, unsigned char **out
         int last = -1;
         for (x = 0; x < w; x++)
             if (!blank(ad_canvas_get(c, x, y))) last = x;
+        /* an empty row after a full-width one: its CR LF alone would only end
+           the full one, so give it a cell */
+        if (last < 0 && prev == w - 1) last = 0;
+        prev = last;
         for (x = 0; x <= last; x++) {
             AdCell cell = ad_canvas_get(c, x, y);
             int fg = AD_ATTR_FG(cell.attr), bg = AD_ATTR_BG(cell.attr);

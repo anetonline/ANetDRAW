@@ -9,6 +9,7 @@
  *      src/formats.c src/font8x16.c
  */
 #include "../include/fileio.h"
+#include "../include/formats.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -192,6 +193,35 @@ int main(void) {
         CHECK(ad_ans_decode(enc, n, &b, &got, err, sizeof(err)) && !got.clear_screen && !got.speed,
               "no options: none read back");
         free(enc);
+        ad_canvas_free(&a);
+        ad_canvas_free(&b);
+    }
+
+    /* a full-width row with an empty one under it: nothing moves up, in any
+       format that ends its rows with CR LF */
+    {
+        static const int FMT[] = { AD_FMT_ANSI, AD_FMT_ASCII, AD_FMT_PCBOARD, AD_FMT_PIPE, AD_FMT_CTRLA };
+        AdCanvas a, b;
+        AdSauce meta, got;
+        unsigned char *enc;
+        size_t n, i;
+        int x, y;
+        ad_canvas_init(&a, 80, 25);
+        ad_canvas_init(&b, 80, 25);
+        a.fixed = 1;
+        for (y = 0; y < 9; y += y == 0 ? 2 : 3)          /* rows 0, 2, 5 and 8 full: one or two empty rows between */
+            for (x = 0; x < 80; x++) ad_canvas_set(&a, x, y, (unsigned char)('0' + y), AD_ATTR(12, y == 5 ? 1 : 0));
+        ad_canvas_set(&a, 4, 10, 'E', AD_ATTR(10, 0));
+        memset(&meta, 0, sizeof(meta));
+        for (i = 0; i < sizeof(FMT) / sizeof(FMT[0]); i++) {
+            n = ad_fmt_encode(&a, &meta, FMT[i], &enc);
+            CHECK(ad_fmt_decode(enc, n, FMT[i], &b, &got, err, sizeof(err)), "%s with full and empty rows: decodes", ad_fmt_name(FMT[i]));
+            for (y = 0; y < 11; y++)
+                for (x = 0; x < 80; x++)
+                    if (ad_canvas_get(&b, x, y).ch != ad_canvas_get(&a, x, y).ch) { x = 999; y = 999; }
+            CHECK(y < 999, "%s with full and empty rows: every row stays in its place", ad_fmt_name(FMT[i]));
+            free(enc);
+        }
         ad_canvas_free(&a);
         ad_canvas_free(&b);
     }

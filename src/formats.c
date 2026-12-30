@@ -99,6 +99,13 @@ static int last_used(const AdCanvas *c, int y) {
     return last;
 }
 
+/* The same, for the formats that end rows with CR LF: an empty row right
+   after a full-width one still gets a cell (see ad_ans_encode). */
+static int last_written(const AdCanvas *c, int y) {
+    int last = last_used(c, y);
+    return last < 0 && y > 0 && last_used(c, y - 1) == c->w - 1 ? 0 : last;
+}
+
 static void sauce_tail(Buf *b, const AdCanvas *c, const AdSauce *meta, size_t art_len,
                        int dt, int ft, int t1, int t2) {
     unsigned char rec[128];
@@ -114,7 +121,7 @@ static size_t enc_ascii(const AdCanvas *c, const AdSauce *meta, unsigned char **
     int rows = ad_save_rows(c), x, y;
     size_t art;
     for (y = 0; y < rows; y++) {
-        int last = last_used(c, y);
+        int last = last_written(c, y);
         for (x = 0; x <= last; x++) {
             AdCell cell = ad_canvas_get(c, x, y);
             bputc(&b, ad_safe_glyph(cell.ch ? cell.ch : ' '));
@@ -182,7 +189,7 @@ static size_t enc_bbs(const AdCanvas *c, const AdSauce *meta, int fmt, unsigned 
     if (fmt == AD_FMT_PIPE) { bputs(&b, "|07|16"); if (clear) bputs(&b, "|CL"); cur = 0x07; }
     if (fmt == AD_FMT_CTRLA) { bputs(&b, "\x01N"); if (clear) bputs(&b, "\x01L"); cur = 0x07; }
     for (y = 0; y < rows; y++) {
-        int last = last_used(c, y);
+        int last = last_written(c, y);
         for (x = 0; x <= last; x++) {
             AdCell cell = ad_canvas_get(c, x, y);
             int fg, bg;
