@@ -30,6 +30,8 @@ add_executable(anetdraw
     src/main.c
     src/door_init.c
     src/output.c
+    src/nodelay.c
+    src/cp437.c
     src/canvas.c
     src/render.c
     src/fkeys.c
@@ -55,5 +57,5 @@ target_link_libraries(anetdraw PRIVATE ${OPENDOORS_LINK_TARGET})
 # Windows local mode's own window (src/wingui.c) and its IBM VGA font
 if(WIN32)
     target_sources(anetdraw PRIVATE src/wingui.c)
-    target_link_libraries(anetdraw PRIVATE user32 gdi32)
+    target_link_libraries(anetdraw PRIVATE user32 gdi32 ws2_32)
 endif()

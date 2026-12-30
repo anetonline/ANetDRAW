@@ -1,3 +1,27 @@
+# ANetDRAW v0.3.3 — a much faster door (December 2026)
+
+ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, FreeBSD, Raspberry Pi, macOS and Windows).
+
+## Faster
+
+- **Drawing keeps up with the caller.** Each small update waited for the
+  caller's computer to confirm the one before it. Now it goes out at once.
+  In a test with a caller 60 ms away, the same mouse drag went from 23 screen
+  updates to 115.
+- **Windows: no second copy on the server.** Everything a caller drew was also
+  drawn, letter by letter, in a window on the BBS computer, and the caller
+  waited for that. That window now stays blank during a call; add `--console`
+  to the command line to have it back.
+- **Esc answers in about half the time.**
+
+## Fixed
+
+- If the BBS gave the caller's speed as 0 in DOOR32.SYS, ANetDRAW ran on the
+  BBS computer's own screen and the caller saw nothing. It now goes to the
+  caller.
+
+To update, replace the program and keep the `anetdraw_data` folder.
+
 # ANetDRAW v0.3.2 — ZMODEM and mouse fixes, and a macOS build (December 2026)
 
 ANetDRAW, the ANSI/ASCII art editor that runs as a BBS door or stand-alone (C / OpenDoors; Linux, FreeBSD, Raspberry Pi, macOS and Windows).

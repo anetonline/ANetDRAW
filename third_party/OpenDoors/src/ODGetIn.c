@@ -157,7 +157,9 @@ tODKeySequence aKeySequences[] =
 
 /* The time, in milliseconds, to wait for a second character in a control */
 /* sequence, before deciding that none is going to come.                  */
-#define MAX_CHARACTER_LATENCY 250
+/* ANetDRAW local patch: was 250. A key pressed alone (Esc) waits this
+ * long; the bytes of a real sequence arrive together. */
+#define MAX_CHARACTER_LATENCY 100
 
 /* Size of inbound sequence buffer. */
 #define SEQUENCE_BUFFER_SIZE 10

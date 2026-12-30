@@ -15,7 +15,7 @@ Windows, Linux, FreeBSD and the Raspberry Pi, with no BBS at all.
 - Source: <https://github.com/anetonline/ANetDRAW>
 - By StingRay of A-Net Online, <https://a-net.online>
 
-Version 0.3.2, beta.
+Version 0.3.3, beta.
 
 ## Features
 

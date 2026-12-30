@@ -100,11 +100,27 @@ static int HasNegativeHandle(const char *path) {
     return atoi(line2) < 0;
 }
 
+/* A caller on a socket (type 2, a real handle) whose speed line says 0:
+   OpenDoors would take that for a local session, and the caller would see
+   nothing. DOOR32.SYS only; the copy says 38400. */
+static int HasNoSpeed(const char *path) {
+    FILE *f;
+    char l1[64], l2[64], l3[64];
+    size_t n = strlen(path);
+    int ok;
+    if (n < 10 || strcasecmp(path + n - 10, "door32.sys") != 0) return 0;
+    f = fopen(path, "r");
+    if (!f) return 0;
+    ok = fgets(l1, sizeof(l1), f) && fgets(l2, sizeof(l2), f) && fgets(l3, sizeof(l3), f);
+    fclose(f);
+    return ok && atoi(l1) == 2 && atoi(l2) > 0 && atoi(l3) == 0;
+}
+
 /* Short, fixed path -- od_control.info_path is a fixed char[60], and
    od_init() re-detects dropfile type by matching the filename TAIL
    ("door32.sys"), so the copy must both be short and end that way.
    PID-suffixed so concurrent node sessions never collide. */
-static int WriteFixedDoor32Sys(const char *src_path) {
+static int WriteFixedDoor32Sys(const char *src_path, int no_speed) {
     FILE *in = fopen(src_path, "r");
     FILE *out;
     char line[256];
@@ -127,7 +143,9 @@ static int WriteFixedDoor32Sys(const char *src_path) {
 
     while (fgets(line, sizeof(line), in) != NULL) {
         line_no++;
-        if (line_no == 1 || line_no == 2) {
+        if (no_speed) {
+            fputs(line_no == 3 ? "38400\n" : line, out);
+        } else if (line_no == 1 || line_no == 2) {
             fputs("0\n", out);
         } else {
             fputs(line, out);
@@ -158,8 +176,9 @@ static void FixUpDropFileArgIfNeeded(int argc, char *argv[]) {
     for (i = 1; i < argc - 1; i++) {
         if (strcasecmp(argv[i], "-D") == 0 ||
             strcasecmp(argv[i], "-DROPFILE") == 0) {
-            if (HasNegativeHandle(argv[i + 1]) &&
-                WriteFixedDoor32Sys(argv[i + 1])) {
+            int no_speed = HasNoSpeed(argv[i + 1]);
+            if ((no_speed || HasNegativeHandle(argv[i + 1])) &&
+                WriteFixedDoor32Sys(argv[i + 1], no_speed)) {
                 argv[i + 1] = g_fixed_dropfile_path;
             }
             return;
@@ -341,6 +360,14 @@ int ad_door_init(AdDoor *d, int argc, char **argv) {
 
     od_init();
 
+    /* Answer the caller at once. OpenDoors turns Nagle's algorithm on for
+       the caller's socket: a small piece of data then waits until the
+       caller's computer has confirmed the piece before it, a whole round
+       trip, and up to 200 ms more with Windows at the other end. Every
+       letter and mouse step here is a small piece. OpenDoors puts the
+       socket back as it was when the door ends. */
+    if (od_control.od_use_socket && od_control.baud) ad_socket_nodelay((long)od_control.od_open_handle);
+
     /* OpenDoors' own inactivity timeout (200 seconds by default) is off:
        it ended local sessions -- which should behave like any desktop
        drawing program -- and dropped callers mid-drawing with no chance
@@ -379,7 +406,7 @@ int ad_door_init(AdDoor *d, int argc, char **argv) {
         const char *fonts_arg = "fonts";
         for (i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--no-mouse") == 0) d->mouse = 0;
-            if (strcmp(argv[i], "--console") == 0) use_console = 1;
+            if (strcmp(argv[i], "--console") == 0) { use_console = 1; ad_output_mirror(1); }
             if (i + 1 < argc && strcmp(argv[i], "--rows") == 0) want_rows = atoi(argv[i + 1]);
             if (i + 1 < argc && strcmp(argv[i], "--cols") == 0) want_cols = atoi(argv[i + 1]);
             if (i + 1 < argc && strcmp(argv[i], "--width") == 0) d->canvas_w = atoi(argv[i + 1]);

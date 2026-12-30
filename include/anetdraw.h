@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define AD_VERSION "0.3.2"
+#define AD_VERSION "0.3.3"
 
 /* Screen size limits. 80 columns minimum: the status bar is laid out
    for it. The maximum covers a maximized local window on a big monitor. */
@@ -75,6 +75,7 @@ void ad_door_query_size(const AdDoor *d, int *cols, int *rows);
 void ad_output_take_utf8(void);
 int ad_output_utf8(void);
 size_t ad_cp437_utf8(unsigned char ch, char *out);
+int ad_unicode_cp437(unsigned cp);   /* -1 = not in CP437 */
 void ad_dout_utf8(const char *s);
 void ad_dout(const char *s);
 void ad_doutf(const char *fmt, ...);
@@ -84,5 +85,10 @@ void ad_doutf(const char *fmt, ...);
    is the delay upstream?). No-op unless ad_trace_open() succeeded. */
 int  ad_trace_open(const char *path);
 void ad_trace(const char *fmt, ...);
+
+/* 1 = also draw on the sysop's console window (--console); see output.c */
+void ad_output_mirror(int on);
+/* Send every screen update at once (nodelay.c). */
+void ad_socket_nodelay(long handle);
 
 #endif /* ANETDRAW_H */

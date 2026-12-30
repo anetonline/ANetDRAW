@@ -106,3 +106,11 @@ Measured on Windows 10 through the ANetBBS web terminal, a 62-report drag:
 - after: all 62 handled, release seen, the line drawn live (41 updates),
   done 32 ms after the drag ended;
 - idle CPU: 0.0% before, 0.2% of one core after (28% with a zero timeout).
+
+## 5. `src/ODGetIn.c` — a shorter wait after Esc (2026-12-29)
+
+`MAX_CHARACTER_LATENCY` is 100 ms instead of 250. After an ESC, OpenDoors
+waits that long for the rest of a key sequence, so every press of the Esc
+key by itself took 250 ms (plus ANetDRAW's own check) before the menu
+opened. A terminal sends the bytes of a sequence together, and once a
+report has begun ANetDRAW's input.c still waits longer for the rest.

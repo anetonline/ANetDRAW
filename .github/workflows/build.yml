@@ -69,3 +69,30 @@ jobs:
           name: anetdraw-${{ matrix.os }}
           path: build-macos/anetdraw
           if-no-files-found: error
+
+  freebsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # GitHub has no FreeBSD runners: this boots a FreeBSD VM. 14.x, so that
+      # the program also runs on 15.x.
+      - uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        with:
+          release: "14.5"
+          usesh: true
+          prepare: |
+            pkg install -y cmake python3
+            python3 -m venv /tmp/venv && /tmp/venv/bin/pip install pyte
+          run: |
+            set -e
+            cmake -S . -B build-freebsd -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-static -s"
+            cmake --build build-freebsd -j4
+            file build-freebsd/anetdraw
+            /tmp/venv/bin/python tests/phase1_session.py build-freebsd/anetdraw
+            /tmp/venv/bin/python tests/phase4_files.py build-freebsd/anetdraw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anetdraw-freebsd
+          path: build-freebsd/anetdraw
+          if-no-files-found: error
